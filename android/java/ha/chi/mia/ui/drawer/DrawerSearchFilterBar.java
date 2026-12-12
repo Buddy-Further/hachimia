@@ -195,8 +195,6 @@ final class DrawerSearchFilterBar {
         return searchEdit.getText() != null && !searchEdit.getText().toString().trim().isEmpty();
     }
 
-    void focusSearch() { searchEdit.requestFocus(); }
-
     private TextView makeFilterChip(Context ctx, String label, String key, GradientDrawable bg,
                                     DrawerChromeViews.Listener listener) {
         TextView tv = DrawerChromeViews.makePill(ctx, theme, label, bg);

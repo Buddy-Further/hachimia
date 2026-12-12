@@ -709,6 +709,20 @@ public final class NativeGlueContractsTest {
         check(!ha.chi.mia.ui.shell.NativeWorkspaceController.shouldApplyPageTasks(100L, 150L),
             "#20 stale HTTP page tasks fetched before newer SSE task event are ignored");
 
+        // Drawer account label fallback when ProvidersData is null or empty
+        check("antigravity".equals(ha.chi.mia.ui.shell.NativeWorkspaceController.resolveDrawerAccountLabel(null, "antigravity", false)),
+            "drawer account label falls back to snapshot provider when accountProviders is null");
+        check("antigravity".equals(ha.chi.mia.ui.shell.NativeWorkspaceController.resolveDrawerAccountLabel(
+                ha.chi.mia.ui.model.SettingsProviderModels.ProvidersData.EMPTY, "antigravity", false)),
+            "drawer account label falls back to snapshot provider when accountProviders has empty activeId");
+        ha.chi.mia.ui.model.SettingsProviderModels.ProvidersData loadedPv =
+            ha.chi.mia.ui.model.SettingsProviderModels.parseProviders(
+                "{\"active\":\"antigravity\",\"providers\":[{\"id\":\"antigravity\",\"label\":\"谷歌订阅\",\"labelEn\":\"Google sign-in\"}]}");
+        check("谷歌订阅".equals(ha.chi.mia.ui.shell.NativeWorkspaceController.resolveDrawerAccountLabel(loadedPv, "other", false)),
+            "drawer account label resolves localized zh provider label");
+        check("Google sign-in".equals(ha.chi.mia.ui.shell.NativeWorkspaceController.resolveDrawerAccountLabel(loadedPv, "other", true)),
+            "drawer account label resolves localized en provider label");
+
         // #8: NativeDrawerClient bookmark payload includes nth + SessionAuxCache live alias bind/unbind
         String bmBody = NativeDrawerClient.buildAddBookmarkJson("s1", "live:r1:u0", 0, "user", "同正文", 1);
         Map<String, Object> parsedBm = MiniJson.asObj(MiniJson.parse(bmBody));

@@ -263,8 +263,11 @@ public final class SettingsProviderClient {
     // ── 纯 JVM 可测静态响应解析器 ──
 
     public static ProvidersResult parseProvidersBody(String body) {
-        try { return new ProvidersResult(true, SettingsProviderModels.parseProviders(body), ""); }
-        catch (Exception e) { return new ProvidersResult(false, ProvidersData.EMPTY, errOf(e.getMessage())); }
+        try {
+            String err = MiniJson.str(MiniJson.asObj(MiniJson.parse(body)), "error", "");
+            return !err.isEmpty() ? new ProvidersResult(false, ProvidersData.EMPTY, err)
+                : new ProvidersResult(true, SettingsProviderModels.parseProviders(body), "");
+        } catch (Exception e) { return new ProvidersResult(false, ProvidersData.EMPTY, errOf(e.getMessage())); }
     }
 
     public static SaveProviderResult parseSaveProviderBody(String body) { return parseSaveProviderBody(body, 200, ""); }

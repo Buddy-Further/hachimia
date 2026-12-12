@@ -20,7 +20,6 @@ import {
   normAgyModel,
   prepareBrainImport,
   recordAgyClaudeTurns,
-  recoverPendingBrainJournal,
 } from "./agy-usage.mjs";
 
 // ── 本应用耗电统计（设置页「耗电」卡）──────────────────────────────────────────
@@ -685,14 +684,8 @@ export function ccMem(args, timeoutMs = 90000) {
   });
 }
 
-/** 设备工具 MCP 的配置（JSON 串）。不是 hachimia 布局、或脚本不在就返回 null */
-export function deviceMcpConfig() {
-  const f = path.join(HERE, "bin", "device-mcp.mjs");
-  if (!PREFIX || !fs.existsSync(f)) return null;
-  return JSON.stringify({ mcpServers: { device: { type: "stdio", command: process.execPath, args: [f] } } });
-}
-
 /** ACP `session/new` / `session/resume` 使用的内置设备工具 stdio MCP Server 描述（C-01）。
+ *  不是 hachimia 布局、或脚本不在就返回 null。
  *  在 targetSdk 36（CCAPP_EXEC === "loader"）下通过 `/system/bin/linker64` + `files/gw/node`（附 LD_LIBRARY_PATH / LD_PRELOAD / TERMUX_EXEC__PROC_SELF_EXE）
  *  启动 `bin/device-mcp.mjs`，避免 `agy` 直接 execve 数据目录里的 node 报 EACCES。 */
 export function deviceMcpAcpServer(env = process.env) {

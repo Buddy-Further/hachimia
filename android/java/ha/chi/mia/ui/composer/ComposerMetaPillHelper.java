@@ -120,18 +120,6 @@ final class ComposerMetaPillHelper {
         modelLabel.setText(sb);
     }
 
-    static void updateQuotaBadge(
-        NativeTheme theme,
-        TextView quotaLabel,
-        TextView sep2,
-        ComposerModels.QuotaBrief quota,
-        boolean lastQuotaHasData,
-        boolean lastQuotaWarn
-    ) {
-        setVis(quotaLabel, View.GONE);
-        setVis(sep2, View.GONE);
-    }
-
     static String formatTokens(int n) {
         if (n <= 0) return "0";
         if (n < 1000) return String.valueOf(n);
@@ -160,10 +148,8 @@ final class ComposerMetaPillHelper {
         ImageView projectIcon,
         TextView projectLabel,
         TextView modelLabel,
-        TextView quotaLabel,
         TextView runTimerLabel,
         TextView permLabel,
-        boolean quotaWarn,
         TextView... seps
     ) {
         float hintSp = 12f * NativeFontLoader.uiFontSizeAdjust();
@@ -183,10 +169,6 @@ final class ComposerMetaPillHelper {
         modelLabel.setTextColor(theme.tokens.accent);
         modelLabel.setTypeface(theme.uiTypeface);
         modelLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
-
-        quotaLabel.setTextColor(quotaWarn ? theme.tokens.warnColor : muted);
-        quotaLabel.setTypeface(theme.uiTypeface);
-        quotaLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
 
         runTimerLabel.setTextColor(muted);
         runTimerLabel.setTypeface(theme.monoTypeface);

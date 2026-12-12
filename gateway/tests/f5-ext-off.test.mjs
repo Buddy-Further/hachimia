@@ -13,8 +13,8 @@ const cli = path.join(root, "fake-cli.sh"), argLog = path.join(root, "argv.log")
 const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
 let exitCode = 0;
 const writeCli = () => fs.writeFileSync(cli, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done > '${argLog}'\nprintf '\\n' >> '${argLog}'\nexit ${exitCode}\n`, { mode: 0o700 });
-const prev = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.agy = cli; PATHS.claude = process.execPath; PATHS.loader = PATHS.claudeLoader = cli;
+const prev = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader };
+PATHS.agy = cli; PATHS.claude = process.execPath; PATHS.loader = cli;
 const { _extForTest, SKILLS_DIR } = await import("../gw/extensions.mjs");
 const { extOff, EXT_OFF_FILE } = await import("../gw/extoff.mjs");
 const X = _extForTest;

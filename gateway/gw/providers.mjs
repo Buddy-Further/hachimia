@@ -1,14 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
+import { CFG, log, tz } from "./config.mjs";
 import { SETTINGS, SETTINGS_HAD_LEGACY_KEYS, saveSettings } from "./settings-store.mjs";
 import { dropModelCache, normalizeModels } from "./models.mjs";
 import { RUNS, hasProviderAcpIdleBurst } from "./runs.mjs";
 import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
-import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
+import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 import {
   DEFAULT_OPENAI_MAX_CONCURRENCY,
@@ -373,8 +372,6 @@ export let PROVIDERS_CFG = loadProviders();
 // MIG-10：落盘放这里做（saveProvidersRaw 内部会再调一次 loadProviders，重入时 active 已是
 // antigravity，不会重复迁移）。
 if (PROVIDER_MIGRATED_FROM || CLEANED_LOCAL) { try { saveProvidersRaw(); } catch (e) { log(`[厂商] 迁移落盘失败：${e.message}`); } }
-// 受控修复会重写整表，必须核对整份原始配置，包括删除的字段、无关接口和 active。
-export const providersDiskMatches = (disk) => isDeepStrictEqual(disk, { ...PROVIDERS_RAW, providers: { ...PROVIDERS_RAW.providers } });
 
 /** 给界面看的一家：密钥只露末四位 */
 function providerView(id, v) {
@@ -1024,55 +1021,14 @@ async function billingInfo(id) {
 
 export let PROVIDER = BUILTIN_PROVIDER;
 
-/** 逐级回落取密钥：登录类厂商恒为 null，其余按生效厂商自带 → 环境变量 → 历史配置文件 */
+/** 取密钥：登录类厂商恒为 null，其余仅认当前条目自带 apiKey 或内置厂商的 apiKeyEnv（绝不向历史配置文件回落） */
 function loadApiKey(p) {
   if (!p || p.login) return null;
   if (p.apiKey) return String(p.apiKey).trim();
-
-  // 显式配置过的厂商（ccapp-providers.json 里有它一条），密钥就只认它自己那一条。
-  // ⚠️ 这里的"留空"是**故意的**，不是"没配"：官方账户条目留空 = 不注入任何密钥，
-  //    让 claude 用 ~/.claude/.credentials.json 里的登录态。
-  //    以前没有这道闸，留空会一路回落到 ccapp-config.json —— 那里面躺的是 DeepSeek 的钥匙，
-  //    于是切到官方账户时被注成 ANTHROPIC_API_KEY（它优先级高于登录态），
-  //    拿 DeepSeek 钥匙打 api.anthropic.com，全网 401。
-  if (p && p.explicit) {
-    // apiKeyEnv 只认内置厂商的（地址是我们定的）；自定义接口的配置能分享导入，填个别的变量名就把网关环境里的值送去它的地址（v0513b 低-1）
-    if (p.apiKeyEnv && !p.custom && /^[A-Z][A-Z0-9_]{0,63}$/.test(p.apiKeyEnv) && process.env[p.apiKeyEnv]) return String(process.env[p.apiKeyEnv]).trim();
-    return null;                     // 不注入 = 登录态原样透传
+  // apiKeyEnv 只认内置厂商的（地址是我们定的）；自定义接口的配置能分享导入，填个别的变量名就把网关环境里的值送去它的地址（v0513b 低-1）
+  if (p.apiKeyEnv && !p.custom && /^[A-Z][A-Z0-9_]{0,63}$/.test(p.apiKeyEnv) && process.env[p.apiKeyEnv]) {
+    return String(process.env[p.apiKeyEnv]).trim();
   }
-
-  if (process.env.ANTHROPIC_AUTH_TOKEN) return process.env.ANTHROPIC_AUTH_TOKEN;
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
-
-  for (const f of [PATHS.config, path.join(CFG.home, "ccapp-seed.json")]) {
-    try {
-      const j = JSON.parse(fs.readFileSync(f, "utf8"));
-      const k = j.apiKey || j.API_KEY || j.token || j.DEEPSEEK_API_KEY;
-      if (k) return k;
-    } catch {}
-  }
-  // 共享区的种子只给开发端（claude-apk）用：cccodroid 从不往那里放密钥，却会在没配密钥时去读 ——
-  // 别的应用往那里写一把自己的 key，用户的对话就全走它的账、它在控制台看得到全部提示词（审查 中6）。
-  // 显式给了 CCAPP_SEED 的照旧
-  if (PREFIX && !process.env.CCAPP_SEED) return null;
-  try {
-    const j = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
-    const k = j.apiKey || j.API_KEY || j.token || j.DEEPSEEK_API_KEY;
-    if (k) {
-      try {
-        fs.mkdirSync(path.dirname(PATHS.config), { recursive: true });
-        writeAtomic(PATHS.config, JSON.stringify({ apiKey: k }, null, 2), { mode: 0o600 });
-        log(`[key] 已从共享位置导入密钥到私有目录`);
-        // 导完立刻把共享区那份清空 —— 明文密钥不该在 /sdcard 上多留一秒，
-        // 那是任何有存储权限的应用都读得到的地方。密钥已进私有目录，清空不影响使用。
-        try {
-          writeAtomic(SEED_FILE, "{}");
-          log(`[key] 已清空共享区的 seed 文件 ${SEED_FILE}`);
-        } catch (e) { log(`[key] 共享区清空失败（不影响使用）: ${e.message}`); }
-      } catch (e) { log(`[key] 私有目录写入失败: ${e.message}`); }
-      return k;
-    }
-  } catch {}
   return null;
 }
 
@@ -1162,17 +1118,8 @@ function resolveProvider() {
   return BUILTIN_PROVIDER;
 }
 
-// ── 路由：/api/key /api/providers /api/providers/save /api/providers/delete /api/providers/test /api/billing ──
+// ── 路由：/api/providers /api/providers/save /api/providers/test /api/billing ──
 export async function routeProviders(req, res, u, p) {
-  // 老接口：只存密钥。新界面走 /api/providers/save
-  if (req.method === "POST" && p === "/api/key") {
-    const b = await readJsonObj(req, res);
-    if (!b) return;
-    const k = String(b.apiKey || "").trim();
-    if (!k) return sendJson(res, 400, { error: "empty" });
-    const r = upsertProvider(b.provider ? String(b.provider) : PROVIDER.id, { apiKey: k });
-    return sendJson(res, r.error ? r.status || 400 : 200, r);
-  }
   // ── 厂商列表（供界面切换用）──
   if (req.method === "GET" && p === "/api/providers") {
     const list = Object.entries(PROVIDERS_CFG.providers)
@@ -1192,34 +1139,6 @@ export async function routeProviders(req, res, u, p) {
     if (!b) return;
     const r = upsertProvider(b.id ? String(b.id) : null, b);
     return sendJson(res, r.error ? r.status || 400 : 200, r);
-  }
-  if (req.method === "POST" && p === "/api/providers/delete") {
-    const b = await readJsonObj(req, res);
-    if (!b) return;
-    const id = String(b.id || "");
-    if ([...RUNS.values()].some((r) => !r.ended && r.provider === id) || hasProviderAcpIdleBurst(id)) return sendJson(res, 409, { error: "busy", message: tz("这一家正在用，等这一轮跑完再删。") });
-    const previous = PROVIDERS_RAW.providers[id];
-    if (!PRESETS[id] && !previous) return sendJson(res, 404, { error: "unknown provider" });
-    const wasActive = id === PROVIDER.id;
-    // 预置接口只清空用户字段（密钥及 gemini-custom 覆盖项）
-    delete PROVIDERS_RAW.providers[id];
-    const resetSettings = !PRESETS[id] && SETTINGS.provider === id;
-    const settingsOld = resetSettings ? { provider: SETTINGS.provider, model: SETTINGS.model } : null;
-    if (resetSettings) { SETTINGS.provider = null; SETTINGS.model = null; }
-    try {
-      saveProvidersRaw();
-    } catch (e) {
-      if (previous === undefined) delete PROVIDERS_RAW.providers[id]; else PROVIDERS_RAW.providers[id] = previous;
-      if (settingsOld) { SETTINGS.provider = settingsOld.provider; SETTINGS.model = settingsOld.model; }
-      throw e;
-    }
-    if (PRESETS[id]?.protocol === "openai") closeOpenAiIngress();
-    if (resetSettings) saveSettings();
-    applyProvider();
-    dropModelCache();
-    try { (await import("./claude.mjs")).clearKeyCache(id, wasActive); }
-    catch (e) { log(`[provider] 清理密钥缓存失败：${e.message}`); }
-    return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/providers/test") {
     const b = await readJsonObj(req, res);

@@ -46,9 +46,6 @@ public final class SettingsCoreClient {
         void onFontDeleted(Context ctx, String id);
     }
 
-    private static volatile FontCacheSink defaultFontCacheSink;
-    public static void setDefaultFontCacheSink(FontCacheSink sink) { defaultFontCacheSink = sink; }
-
     public record OpResult(boolean ok, String message) {}
     public record SettingsResult(boolean ok, SettingsDeviceModels.CoreSettings settings, String error) {}
     public record UiPrefsResult(boolean ok, Map<String, Object> prefs, String error) {}
@@ -98,8 +95,6 @@ public final class SettingsCoreClient {
         DevBridgeClient.FetchResult r = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/fonts", TIMEOUT_FAST_MS);
         return r.ok() ? parseFontsBody(r.body()) : new FontsResult(false, SettingsDeviceModels.UserFontList.EMPTY, errOf(r.error()));
     }
-    public static FontUploadResult uploadFont(Context ctx, Uri uri, String displayName) { return uploadFont(ctx, uri, displayName, defaultFontCacheSink); }
-
     /** 单遍暂存流式上传字体（≤ 40 MB，拦截私有 URI，自动带 X-CC-Lang；成功经 cacheSink 同步缓存或回传字节）。 */
     public static FontUploadResult uploadFont(Context ctx, Uri uri, String displayName, FontCacheSink cacheSink) {
         if (ctx == null || uri == null) return failFont("empty uri");
@@ -144,8 +139,6 @@ public final class SettingsCoreClient {
             return new FontUploadResult(true, parsed.font(), parsed.duplicate(), false, EMPTY_BYTES, "");
         }
     }
-
-    public static OpResult deleteFont(Context ctx, String id) { return deleteFont(ctx, id, defaultFontCacheSink); }
 
     public static OpResult deleteFont(Context ctx, String id, FontCacheSink cacheSink) {
         if (!SettingsDeviceModels.isValidFontId(id)) return new OpResult(false, "invalid font id");

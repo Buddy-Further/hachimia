@@ -1,5 +1,5 @@
 // FIND-052：/api/settings 只回显认识的字段（旧版 / 手改 / 导入的设置文件里可能带类凭据字段）；
-// 删除接口后，claude 用的密钥缓存文件（ccapp-key*）要一并清掉。
+// 清空接口密钥（clearKey: true）后，密钥缓存文件（ccapp-key*）要一并清掉。
 import "../gw/config.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -70,11 +70,11 @@ test("POST /api/settings 的 settings 回执也不带未知字段", async (t) =>
   assert.equal(r.body.settings.someOldField, undefined);
 });
 
-test("删除非当前接口：只清它自己的密钥缓存，当前那家的不动", async (t) => {
+test("清空非当前接口密钥：只清它自己的密钥缓存，当前那家的不动", async (t) => {
   assert.equal(PROVIDER.id, "gemini-custom");
   const { srv, call } = await serve(routeProviders);
   t.after(() => srv.close());
-  const r = await call("/api/providers/delete", { id: "gemini-key" });
+  const r = await call("/api/providers/save", { id: "gemini-key", clearKey: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-gemini-key")));
   assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-term-gemini-key")));
@@ -82,10 +82,10 @@ test("删除非当前接口：只清它自己的密钥缓存，当前那家的�
   assert.ok(fs.existsSync(path.join(cache, "ccapp-key-gemini-custom")));
 });
 
-test("删除当前接口：当前密钥缓存与它自己那份都清掉", async (t) => {
+test("清空当前接口密钥：当前密钥缓存与它自己那份都清掉", async (t) => {
   const { srv, call } = await serve(routeProviders);
   t.after(() => srv.close());
-  const r = await call("/api/providers/delete", { id: "gemini-custom" });
+  const r = await call("/api/providers/save", { id: "gemini-custom", clearKey: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok(!fs.existsSync(path.join(cache, "ccapp-key")), "当前那家的密钥缓存要清掉");
   assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-gemini-custom")));

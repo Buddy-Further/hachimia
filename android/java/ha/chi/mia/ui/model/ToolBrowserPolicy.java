@@ -180,10 +180,6 @@ public final class ToolBrowserPolicy {
         return path.isEmpty() ? "/" : path;
     }
 
-    public static boolean exactPage(URI a, URI b) {
-        return sameOrigin(a, b) && resourcePath(a).equals(resourcePath(b)) && Objects.equals(a.getRawQuery(), b.getRawQuery());
-    }
-
     /** Legacy preview capability. Only the bound loopback listener and the current capability are used. */
     public static URI previewGrant(String url, int gatewayPort) {
         URI u = webUrl(url);

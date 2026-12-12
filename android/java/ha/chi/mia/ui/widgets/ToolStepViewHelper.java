@@ -504,42 +504,4 @@ public final class ToolStepViewHelper {
     public static String toolVerb(String name) { return ToolStepContentFormatter.toolVerb(name); }
     public static String toolIconName(String name) { return ToolStepContentFormatter.toolIconName(name, ""); }
     public static String toolIconName(String name, String inputPreview) { return ToolStepContentFormatter.toolIconName(name, inputPreview); }
-
-    /** 构造带矢量图标的紧凑动作胶囊（供 PermCardBinder 消除 Unicode 符号与控制行数）。 */
-    public static LinearLayout makeIconTextPill(Context ctx, NativeTheme theme, String trailingIcon,
-            String label, int fg, int fill, boolean enabled, Runnable onClick) {
-        LinearLayout pill = new LinearLayout(ctx);
-        pill.setOrientation(LinearLayout.HORIZONTAL);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setStateListAnimator(null);
-        pill.setPadding(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(theme.dpF(theme.tokens.cornerChipDp));
-        d.setStroke(0, 0);
-        pill.setBackground(d);
-        pill.setAlpha(enabled ? 1f : 0.5f);
-        pill.setEnabled(enabled);
-        pill.setClickable(enabled);
-        pill.setOnClickListener(v -> { if (onClick != null) onClick.run(); });
-
-        TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
-        tv.setTextColor(fg);
-        tv.setTypeface(theme.uiBoldTypeface);
-        tv.setIncludeFontPadding(false);
-        pill.addView(tv, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        if (trailingIcon != null && !trailingIcon.isEmpty()) {
-            ImageView iv = new ImageView(ctx);
-            iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            ThemeIcons.applyTo(iv, trailingIcon, fg);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(13), theme.dp(13));
-            ilp.leftMargin = theme.dp(4);
-            pill.addView(iv, ilp);
-        }
-        return pill;
-    }
 }

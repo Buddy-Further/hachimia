@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { CFG, HERE, LIVE, PATHS, log } from "./config.mjs";
+import { CFG, HERE, PATHS, log } from "./config.mjs";
 import { sealed } from "./edition.mjs";
 import { APP } from "./appfiles.mjs";
 import { NEXT, sendJson, writePaced } from "./http.mjs";
@@ -33,7 +33,6 @@ const WITH_DEV_BRIDGE = process.env.CCAPP_WITH_DEV_BRIDGE === "1";
 const HOT_CHECK_INTERVAL_MS = 500;
 const SANDBOX_TIMEOUT_MS = 50;
 const MAX_UIBLOCKS_BYTES = 2 * 1024 * 1024;
-let lastManualReloadAt = 0;
 
 // ── 1. 复用 vendor/hljs/highlight.min.js（无权限 vm 沙箱 + 400 KB LRU 缓存） ──
 const HL_STREAM_MAX_CHARS = 2048;
@@ -638,7 +637,6 @@ function hasPendingTools(blocks) {
 export function applyExtraToolResultsInPlace(blocks, extraRes, mod = null, opts = {}) {
   if (!Array.isArray(blocks) || !extraRes) return;
   const o = opts || {};
-  const live = !!o.live;
   const agents = Array.isArray(o.agents) ? o.agents : [];
   const bgList = Array.isArray(o.bgList) ? o.bgList : [];
   for (const b of blocks) {
@@ -800,7 +798,6 @@ export async function buildNativeSessionPage(file, {
   excludeFrom = 0,
   liveRun = null,
   mergeProse = false,
-  liveRunLogLen = null,
   liveLogSnapshot = null,
 } = {}) {
   maybeHotReload();
@@ -896,12 +893,9 @@ export async function buildNativeSessionPage(file, {
   if (isLatest && liveRun && snapLog && snapLog.length) {
     const liveCtx = extractLiveContextTokens(snapLog);
     if (liveCtx !== undefined) contextTokens = liveCtx === null ? undefined : liveCtx;
-    const logEnd = liveRunLogLen != null && !Array.isArray(liveLogSnapshot)
-      ? Math.max(0, Math.min(snapLog.length, Number(liveRunLogLen)))
-      : snapLog.length;
     const st = mod.createLiveTurnState(liveRun.id, id, epoch, { mergeProse, compactToolPatches: true, cwd });
     let doc = { schemaEpoch: epoch, blocks: [] };
-    for (let i = 0; i < logEnd; i++) {
+    for (let i = 0; i < snapLog.length; i++) {
       const patches = mod.reduceLiveEvent(st, snapLog[i]);
       for (const p of patches) doc = mod.applyNativePatch(doc, p);
     }
@@ -1124,27 +1118,8 @@ function writeSseBatch(res, list, seq) {
   }
 }
 
-// 周期检查工作区热重载（仅存在活跃原生流且允许热重载时）
-if (LIVE) {
-  setInterval(() => {
-    if (nativeStreams.size > 0 && canHotReloadWorkspace()) maybeHotReload();
-  }, 1000).unref();
-}
-
 export async function routeNative(req, res, u, p) {
   if (!p.startsWith("/api/native/")) return NEXT;
-
-  // 开发期工作区 ui-blocks.js 手动触发重载（严格受 WITH_DEV_BRIDGE 门控 + 500ms 限频 B5-01）
-  if (req.method === "POST" && p === "/api/native/reload") {
-    if (!canHotReloadWorkspace()) return sendJson(res, 403, { ok: false, error: "forbidden" });
-    const now = Date.now();
-    if (now - lastManualReloadAt < HOT_CHECK_INTERVAL_MS) {
-      return sendJson(res, 429, { ok: false, throttled: true, schemaEpoch });
-    }
-    lastManualReloadAt = now;
-    const r = maybeHotReload({ force: true });
-    return sendJson(res, 200, { ok: !r.error, ...r });
-  }
 
   // 原生会话块分页：GET /api/native/session/:id
   if (req.method === "GET" && p.startsWith("/api/native/session/")) {
@@ -1530,6 +1505,5 @@ export function _resetNativeForTest() {
   uiBlocksMod = null;
   loadedHotMtime = -1;
   lastHotCheckAt = 0;
-  lastManualReloadAt = 0;
   schemaEpoch = 1;
 }

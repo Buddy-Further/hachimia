@@ -14,7 +14,7 @@ import { acpSessionFile, runAcpTurn } from "../gw/acp.mjs";
 import { ACP_POOL, closeAcpSession, closeAllAcpClients, evictAcpSessionForLogout } from "../gw/acp-pool.mjs";
 import { acpToGuardInput, resolveAcpToolName, translateAcpUpdate } from "../gw/acp-events.mjs";
 import { persistAcpTurn } from "../gw/acp-store.mjs";
-import { MEDIA_MAX_BYTES, MEDIA_MAX_FILES, inlineMedia, inlineMediaSync, mediaRefs, sniffMedia } from "../gw/inlinemedia.mjs";
+import { MEDIA_MAX_BYTES, MEDIA_MAX_FILES, inlineMedia, mediaRefs, sniffMedia } from "../gw/inlinemedia.mjs";
 import { judge } from "../guard/cc-guard.mjs";
 import { QUEUE, enqueue, permView } from "../gw/queue.mjs";
 import { prepareAcpTurnInput, startRun } from "../gw/run.mjs";
@@ -26,7 +26,7 @@ import { fetchAgyQuota, routeLogin } from "../gw/login.mjs";
 import { ask as autotitleAsk } from "../gw/autotitle.mjs";
 import { buildCapabilities, setLastInit } from "../gw/caps.mjs";
 import { _extForTest, routeExtensions } from "../gw/extensions.mjs";
-import { rmChecked, rmCheckedAsync } from "../gw/storage.mjs";
+import { rmCheckedAsync } from "../gw/storage.mjs";
 
 const workDir = fs.mkdtempSync(path.join(CFG.workspace, "acp-1527-sync-"));
 const origFetch = globalThis.fetch;
@@ -247,8 +247,8 @@ test("Group 7b: 技能多目录发现 (~/.agents/skills)、只读保护、storag
     const mcpFile = path.join(geminiCfg, "mcp_config.json");
     fs.writeFileSync(mcpFile, "{}");
     const agentFile = path.join(agentsSkills, "agents-only", "SKILL.md");
-    assert.deepEqual(rmChecked(agentFile, [CFG.home]), { ok: false, why: "protected" });
-    assert.deepEqual(rmChecked(mcpFile, [CFG.home]), { ok: false, why: "protected" });
+    assert.deepEqual(await rmCheckedAsync(agentFile, [CFG.home]), { ok: false, why: "protected" });
+    assert.deepEqual(await rmCheckedAsync(mcpFile, [CFG.home]), { ok: false, why: "protected" });
     assert.ok(fs.existsSync(agentFile) && fs.existsSync(mcpFile));
   } finally {
     fs.rmSync(agentsSkills, { recursive: true, force: true });
@@ -670,7 +670,7 @@ test("Group 4a: inlinemedia.mjs 全格式魔数嗅探/提取、5 文件上限、
   assert.deepEqual(sniffMedia(fs.readFileSync(aac), ".aac"), { kind: "audio", mimeType: "audio/aac" });
   assert.equal(sniffMedia(fs.readFileSync(fakePdf), ".pdf"), null);
 
-  // 2) 多格式 inlineMedia / inlineMediaSync 完整提取（按每批 <=5 验证）
+  // 2) 多格式 inlineMedia 完整提取（按每批 <=5 验证）
   const extBatch1 = await inlineMedia(`@${opus} @${flac} @${amr} @${webm} @${mkv}`);
   assert.deepEqual(extBatch1.map((b) => [b.kind, b.mimeType]), [
     ["audio", "audio/ogg"],
@@ -679,7 +679,7 @@ test("Group 4a: inlinemedia.mjs 全格式魔数嗅探/提取、5 文件上限、
     ["resource", "video/webm"],
     ["resource", "video/x-matroska"],
   ]);
-  const extBatch2 = inlineMediaSync(`@${g3p} @${mov} @${m4a} @${ogg} @${aac}`);
+  const extBatch2 = await inlineMedia(`@${g3p} @${mov} @${m4a} @${ogg} @${aac}`);
   assert.deepEqual(extBatch2.map((b) => [b.kind, b.mimeType]), [
     ["resource", "video/3gpp"],
     ["resource", "video/mp4"],
@@ -695,15 +695,12 @@ test("Group 4a: inlinemedia.mjs 全格式魔数嗅探/提取、5 文件上限、
   assert.equal(sixRefs.length, 5);
   assert.ok(!sixRefs.includes(fs.realpathSync(ogg)), "第 6 个文件不得超过 MEDIA_MAX_FILES 上限");
   assert.equal((await inlineMedia(sixMsg)).length, 5);
-  assert.equal(inlineMediaSync(sixMsg).length, 5);
 
-  // 4) MEDIA_MAX_BYTES (>15MB) 独立命中 safeReadMedia 拦截（仅 2 个引用，确保未被 5 文件上限截断）
+  // 4) MEDIA_MAX_BYTES (>15MB) 独立命中 safeReadMediaAsync 拦截（仅 2 个引用，确保未被 5 文件上限截断）
   const bigMsg = `@${bigPdf} @${wav}`;
-  assert.equal(mediaRefs(bigMsg).length, 2, "bigPdf 应进入 mediaRefs 并到达 safeReadMedia 尺寸检查");
+  assert.equal(mediaRefs(bigMsg).length, 2, "bigPdf 应进入 mediaRefs 并到达 safeReadMediaAsync 尺寸检查");
   const bigAsync = await inlineMedia(bigMsg);
-  const bigSync = inlineMediaSync(bigMsg);
   assert.deepEqual(bigAsync.map((b) => b.mimeType), ["audio/wav"]);
-  assert.deepEqual(bigSync.map((b) => b.mimeType), ["audio/wav"]);
 
   // 5) 软链指向非媒体扩展名在 checkMedia 中独立拦截（仅 2 个引用，确保到达 checkMedia）
   const symMsg = `@${symPdf} @${wav}`;
@@ -712,11 +709,10 @@ test("Group 4a: inlinemedia.mjs 全格式魔数嗅探/提取、5 文件上限、
   assert.ok(!symRefs.includes(symPdf) && !symRefs.includes(txtTarget), "软链指向非媒体扩展名不得通过 checkMedia");
   assert.deepEqual((await inlineMedia(symMsg)).map((b) => b.mimeType), ["audio/wav"]);
 
-  // 6) 0 字节文件在 safeReadMedia 拦截，伪装魔数文件在 sniffMedia 拦截
+  // 6) 0 字节文件在 safeReadMediaAsync 拦截，伪装魔数文件在 sniffMedia 拦截
   const emptyMsg = `@${emptyWav} @${wav}`;
   assert.equal(mediaRefs(emptyMsg).length, 2);
   assert.deepEqual((await inlineMedia(emptyMsg)).map((b) => b.mimeType), ["audio/wav"]);
-  assert.deepEqual(inlineMediaSync(emptyMsg).map((b) => b.mimeType), ["audio/wav"]);
 
   const fakeMsg = `@${fakePdf} @${wav}`;
   assert.equal(mediaRefs(fakeMsg).length, 2);

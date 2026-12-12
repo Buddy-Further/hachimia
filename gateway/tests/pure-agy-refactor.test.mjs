@@ -1,4 +1,4 @@
-// 纯 agy 减法重构回归守卫：端侧小模型下线后的老配置平滑升级、toFront 与 /api/freeze 迁出不丢失
+// 纯 agy 减法重构回归守卫：端侧小模型下线后的老配置平滑升级与原生入口回归
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -68,20 +68,9 @@ test("Stage 1 升级兜底：老配置选了 provider=local / active=local / loc
   assert.equal(savedProv.providers.local, undefined);
 });
 
-test("Stage 1 迁出保活：toFront 由 devside.mjs 导出，POST /api/freeze 由 uistore.mjs 路由接管", async () => {
+test("Stage 1 迁出保活：toFront 由 devside.mjs 导出，旧端侧文件已清理", async () => {
   const { toFront } = await import("../gw/devside.mjs");
   assert.equal(typeof toFront, "function");
-  const { routeUi } = await import("../gw/uistore.mjs");
-  const req = Readable.from([Buffer.from(JSON.stringify({ why: "auto", touch: ["a\nb", "c"] }))]);
-  req.method = "POST";
-  let status = 0, body = "";
-  const res = {
-    writeHead(s) { status = s; },
-    end(b) { body = String(b || ""); },
-  };
-  await routeUi(req, res, new URL("http://127.0.0.1/api/freeze"), "/api/freeze");
-  assert.equal(status, 200);
-  assert.deepEqual(JSON.parse(body), { ok: true });
   assert.equal(fs.existsSync(path.join(ROOT, "gateway/gw/local.mjs")), false);
   assert.equal(fs.existsSync(path.join(ROOT, "gateway/web/skills/local-model-mode/SKILL.md")), false);
 });

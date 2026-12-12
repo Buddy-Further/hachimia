@@ -7,6 +7,8 @@ import http from "node:http";
 import { CFG, PATHS } from "../gw/config.mjs";
 import { RUNS } from "../gw/runs.mjs";
 import { listSessions, routeSessions } from "../gw/sessions.mjs";
+import { routeNative } from "../gw/native.mjs";
+import { NEXT } from "../gw/http.mjs";
 import { acpSessionFile, persistAcpUserTurn, persistAcpTurn, translateAcpUpdate } from "../gw/acp.mjs";
 
 test("persistAcpUserTurn + persistAcpTurn(existingUserUuid)：首轮提前落盘用户行，回合结束不重复写用户行", () => {
@@ -48,7 +50,7 @@ test("persistAcpUserTurn + persistAcpTurn(existingUserUuid)：首轮提前落盘
   }
 });
 
-test("listSessions 与 GET /api/session/:id：首轮 jsonl 尚未落盘的在跑会话也能列出并打开（不 404）", async () => {
+test("listSessions 与 GET /api/native/session/:id：首轮 jsonl 尚未落盘的在跑会话也能列出并打开（不 404）", async () => {
   const sid = "live-no-file-" + Date.now();
   const runId = "r-live-no-file-" + Date.now();
   const startedAt = Date.now();
@@ -63,6 +65,7 @@ test("listSessions 与 GET /api/session/:id：首轮 jsonl 尚未落盘的在跑
 
   const srv = http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
+    if ((await routeNative(req, res, u, u.pathname)) !== NEXT) return;
     await routeSessions(req, res, u, u.pathname);
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -73,12 +76,12 @@ test("listSessions 与 GET /api/session/:id：首轮 jsonl 尚未落盘的在跑
     assert.ok(entry, "listSessions 应包含尚未落盘的在跑会话");
     assert.match(entry.title, /解压 3\.17 GB/);
 
-    const r1 = await fetch(`${base}/api/session/${sid}`);
+    const r1 = await fetch(`${base}/api/native/session/${sid}`);
     assert.equal(r1.status, 200, "打开尚未落盘的在跑会话应返回 200 而非 404");
     const j1 = await r1.json();
     assert.equal(j1.id, sid);
     assert.equal(j1.liveRunId, runId);
-    assert.deepEqual(j1.items, []);
+    assert.deepEqual(j1.blocks, []);
 
     const r2 = await fetch(`${base}/api/session/${sid}/agents`);
     assert.equal(r2.status, 200);

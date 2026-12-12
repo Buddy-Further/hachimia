@@ -99,8 +99,6 @@ final class Priv {
         acceptLoop(ss);
     }
 
-    private static SharedPreferences prefs() { return ctx.getSharedPreferences("priv", Context.MODE_PRIVATE); }
-
     // ── 状态 ───────────────────────────────────────────────────────────
     private static volatile boolean sui;
     static boolean sui() { return sui; }
@@ -345,8 +343,6 @@ final class Priv {
         return runProcessWithTimeout(new String[]{"/system/bin/sh", "-c", cmd + " 2>&1"}, timeoutMs);
     }
 
-    static final String STAGE_LOG = "/data/local/tmp/cccodroid-update.log";
-
     static String cleanInstallLog(String raw) {
         if (raw == null) return "";
         StringBuilder sb = new StringBuilder();
@@ -517,8 +513,7 @@ final class Priv {
                 resp = new JSONObject().put("ok", false).put("message", gateErr);
             } else switch (op) {
                 case "exec": {
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    Thread stdin = exec(req, in, out, pid);
+                    Thread stdin = exec(req, in, out, peerPid);
                     // 只关写方向，再等客户端自己关。直接 close 的话，客户端还没送完的 stdin 帧留在我们这边没读，
                     // 它下一次写就是 EPIPE —— Node 遇到写错误会当场销毁套接字，连已经到手的输出和退出码一起丢掉。
                     try { sock.shutdownOutput(); } catch (IOException ignored) {}
@@ -541,8 +536,7 @@ final class Priv {
                 case "keepalive": {
                     // 打开要用户点头：会改全局的幽灵进程上限、把本应用加进电池白名单（10-31 复核：以前谁发一条都直接改）
                     boolean on = req.optBoolean("enable", true);
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !confirm(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(pid), "keepalive")) {
+                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !confirm(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(peerPid), "keepalive")) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("没有允许，保活增强没有打开"));
                         break;
                     }
@@ -557,12 +551,11 @@ final class Priv {
                     long ttl = noAskTtl(req.optInt("hours", 24));
                     long hrs = ttl / 3600000L;
                     String until = hrs % 24 == 0 ? Tr.f("{0} 天后自动关闭，恢复逐条确认。", hrs / 24) : Tr.f("{0} 小时后自动关闭，恢复逐条确认。", hrs);
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
                     if (on && !noAsk() && !confirm(Tr.t("特权命令不再逐条确认（风险自负）") + "\n\n"
                             + Tr.t("打开后，Antigravity、终端和本机其他程序发来的特权命令都不再弹框问你，直接以 Shizuku（shell）身份执行，hachimia 在后台时也一样。这类命令能装卸应用、改权限和系统设置。") + "\n\n"
                             + Tr.t("命令写错、模型判断失误、或者混进来的脚本，都可能造成数据丢失、应用异常甚至需要恢复出厂设置。打开即表示你了解并自行承担这些风险，hachimia 及其作者不对由此造成的损失负责。") + "\n\n"
                             + Tr.t("涉及 hachimia 自身、Shizuku / Sui 的命令会尽量拦下来再问你，但拦不住所有写法（比如藏在脚本文件里的）。随时可以在设置里关掉。") + "\n\n"
-                            + until, caller(pid), "noask")) {
+                            + until, caller(peerPid), "noask")) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("没有确认，仍然逐条询问"));
                         break;
                     }
@@ -584,8 +577,7 @@ final class Priv {
                 case "shz_install": ShizukuSetup.get(ctx).install(false); resp = status(); break;
                 case "shz_activate": {
                     // 激活会打开无线调试、拉起 Shizuku：要用户在原生对话框里点头，脚本发一条没用（11-04 报告 A6）
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    if (!confirm(Tr.t("激活 Shizuku：会临时打开无线调试，用配对过的钥匙启动 Shizuku 服务。"), caller(pid), "shz_activate")) {
+                    if (!confirm(Tr.t("激活 Shizuku：会临时打开无线调试，用配对过的钥匙启动 Shizuku 服务。"), caller(peerPid), "shz_activate")) {
                         resp = status().put("ok", false).put("message", Tr.t("没有允许，没有激活 Shizuku"));
                         break;
                     }
@@ -596,8 +588,7 @@ final class Priv {
                 case "shz_autostart": {
                     // 打开 = 以后开机时不问就打开无线调试：和保活一样，要原生确认并签名存档；关掉随时可以
                     boolean on = req.optBoolean("enable", true);
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    if (on && !ShizukuSetup.get(ctx).autostart() && !confirm(Tr.t("开机后自动激活 Shizuku：每次开机会临时打开无线调试，用配对过的钥匙启动 Shizuku。"), caller(pid), "shz_autostart")) {
+                    if (on && !ShizukuSetup.get(ctx).autostart() && !confirm(Tr.t("开机后自动激活 Shizuku：每次开机会临时打开无线调试，用配对过的钥匙启动 Shizuku。"), caller(peerPid), "shz_autostart")) {
                         resp = status().put("ok", false).put("message", Tr.t("没有允许，自动激活没有打开"));
                         break;
                     }
@@ -608,7 +599,6 @@ final class Priv {
                 case "upd_check": Updater.get(ctx).checkAsync(true); resp = Updater.get(ctx).status(); break;
                 case "upd_apply": {
                     String item = req.optString("item"), ver = req.optString("version", "");
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
                     // 换渠道还没完（可能在等确认降级）：这时的版本信息是临时的，先不接装 Antigravity CLI（10-31 七轮核验）
                     // 没装的不存在降级（卸载后重装：界面改完设置紧接着就发这条）
                     if (("claude".equals(item) || "agy".equals(item)) && Updater.get(ctx).switchingNow() && Updater.get(ctx).claudeInstalled()) {
@@ -618,7 +608,7 @@ final class Priv {
                     // 不带版本号 = 装当前渠道查到的那一版：按那一版判（10-31 六轮核验）
                     String chk = ver.trim().isEmpty() ? Updater.get(ctx).latestClaude() : ver;
                     if (("claude".equals(item) || "agy".equals(item)) && Updater.get(ctx).claudeDowngrade(chk)
-                        && !ask(Tr.f("把 Antigravity CLI 降级到 {0}", chk), caller(pid), "upd:" + chk, false)) {
+                        && !ask(Tr.f("把 Antigravity CLI 降级到 {0}", chk), caller(peerPid), "upd:" + chk, false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("没有允许，Antigravity CLI 没有降级"));
                         break;
                     }
@@ -629,8 +619,7 @@ final class Priv {
                 case "upd_set": {
                     // 换安装包方案（28 / 36）：只能 36 的机器切 28 会被拒，原因原样交给界面弹出来
                     String no = req.has("flavor") ? Updater.get(ctx).setFlavor(req.optString("flavor")) : null;
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    Updater.get(ctx).set(req, caller(pid));
+                    Updater.get(ctx).set(req, caller(peerPid));
                     resp = Updater.get(ctx).status();
                     if (no != null) resp.put("ok", false).put("refused", true).put("message", no);
                     break;
@@ -667,7 +656,6 @@ final class Priv {
                 case "apk_install": {
                     // 查看器里点「安装」：只在 hachimia 前台时受理，还要用户在应用自己的确认框里点头，之后才轮到系统安装确认。
                     // 这条通道 Claude 和脚本也连得上：不这样拦，后台就能拿任意 APK 一遍遍弹系统安装框（11-09 用户定）
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
                     if (!foreground()) { resp = new JSONObject().put("ok", false).put("message", Tr.t("请先把 hachimia 切到前台")); break; }
                     File staged = null;
                     try {
@@ -680,7 +668,7 @@ final class Priv {
                         // 自己的新版本走「设置 → 更新」：那边核签名、记状态，这里装了更新页的状态就对不上
                         if (ctx.getPackageName().equals(pi.packageName)) throw new IOException(Tr.t("hachimia 自己的新版本请到「设置 → 更新」里装"));
                         String text = Tr.f("安装应用「{0}」\n包名 {1}\n版本 {2}\n\n文件：{3}", Apk.label(ctx, pi, staged), pi.packageName, String.valueOf(pi.versionName), f.getPath());
-                        if (!confirm(text, caller(pid), "apk:" + f.getPath())) {
+                        if (!confirm(text, caller(peerPid), "apk:" + f.getPath())) {
                             resp = new JSONObject().put("ok", false).put("message", Tr.t("没有允许，没有安装"));
                             break;
                         }
@@ -695,8 +683,7 @@ final class Priv {
                 case "dev": {
                     // 设备工具也记进特权命令记录：直连套接字的调用不经 Claude 那层权限确认，至少要留痕（10-31 三轮复核）
                     long t0 = System.currentTimeMillis();
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    String who = caller(pid), tool = req.optString("tool");
+                    String who = caller(peerPid), tool = req.optString("tool");
                     // 读剪贴板：你从别的应用复制的密码、验证码都在里面，每次都要点头
                     JSONObject da = req.optJSONObject("args");
                     if ("clipboard_read".equals(tool) && !ask(Tr.t("设备工具：读取剪贴板"), who, "dev:clipboard_read", false)) {
@@ -711,7 +698,7 @@ final class Priv {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许打开（hachimia 不在前台时也会直接拒绝）"));
                     // 读屏 / 点按 / 输入 / 截图：每个会话第一次问一次，点了允许，这个会话后面的屏幕操作不再问；
                     // 认不出会话的（终端、脚本直连套接字）每次都问（11-03 审查 M-6）
-                    } else if (DeviceTools.screenReady(ctx, tool) && !devSessOk(sessToken(pid), who, tool)) {
+                    } else if (DeviceTools.screenReady(ctx, tool) && !devSessOk(sessToken(peerPid), who, tool)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许读屏和点按（hachimia 不在前台时也会直接拒绝）"));
                     } else resp = DeviceTools.call(ctx, req);
                     audit(t0, who, new JSONObject().put("argv", new JSONArray().put("[" + Tr.t("设备工具") + "] " + tool)), resp.optBoolean("ok", true) ? 0 : 1, System.currentTimeMillis() - t0);
@@ -722,8 +709,7 @@ final class Priv {
                 // 仍坚持「仅前台 + 原生确认框 + 不允许免问 + 留审计记录」，守住防钓鱼 / 防剪贴板劫持边界。
                 case "open_url": {
                     long t0 = System.currentTimeMillis();
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    String who = caller(pid), url = req.optString("url", "").trim();
+                    String who = caller(peerPid), url = req.optString("url", "").trim();
                     android.net.Uri uri = DeviceTools.safeHttpUri(url);
                     if (uri == null) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("url 只收 http / https"));
@@ -739,8 +725,7 @@ final class Priv {
                 }
                 case "clip_set": {
                     long t0 = System.currentTimeMillis();
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    String who = caller(pid), text = req.optString("text", "");
+                    String who = caller(peerPid), text = req.optString("text", "");
                     if (text.length() > 200000) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.f("太长了（{0} 字），剪贴板一次最多放 20 万字", text.length()));
                     } else if (!ask(clip(text), who, "cli:clip_set", false)) {
@@ -754,8 +739,7 @@ final class Priv {
                 }
                 case "clip_get": {
                     long t0 = System.currentTimeMillis();
-                    int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    String who = caller(pid);
+                    String who = caller(peerPid);
                     if (!ask(Tr.t("设备工具：读取剪贴板"), who, "cli:clip_get", false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许读剪贴板（hachimia 不在前台时也会直接拒绝）"));
                     } else {
@@ -785,10 +769,9 @@ final class Priv {
             }
             // 改状态的应用内操作也留痕（10-31 四轮复核：以前只有 exec 进特权命令记录）
             if (op.startsWith("upd_") && !op.equals("upd_status") || op.startsWith("shz_") || op.equals("keepalive") || op.equals("dev_set") || op.equals("noask") || op.equals("apk_install")) {
-                int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
                 JSONObject r0 = new JSONObject(req.toString());
                 r0.remove("code");    // 配对码不进记录
-                audit(System.currentTimeMillis(), caller(pid), new JSONObject().put("argv", new JSONArray().put("[" + op + "] " + r0)), resp.optBoolean("ok", true) ? 0 : 1, 0);
+                audit(System.currentTimeMillis(), caller(peerPid), new JSONObject().put("argv", new JSONArray().put("[" + op + "] " + r0)), resp.optBoolean("ok", true) ? 0 : 1, 0);
             }
             out.write((resp.toString() + "\n").getBytes(StandardCharsets.UTF_8));
             out.flush();
@@ -1025,9 +1008,6 @@ final class Priv {
         if (r < 0) return -1;
         try { return Integer.parseInt(s.substring(r + 2).split(" ")[1]); } catch (Exception e) { return -1; }
     }
-    private static String envToken(int pid) {
-        return envTokenWith(pid, Priv::proc);
-    }
     private static String envTokenWith(int pid, java.util.function.BiFunction<Integer, String, String> procFn) {
         String env = procFn.apply(pid, "environ");
         if (env == null || env.isEmpty()) return null;
@@ -1056,9 +1036,6 @@ final class Priv {
         return i.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
     }
 
-    /** 弹原生对话框等用户回答；true = 允许 */
-    private static boolean ask(String cmd, String who, String key) { return ask(cmd, who, key, true); }
-
     /** 别的模块要用户点头时用（只给「允许这一次」） */
     static boolean confirm(String text, String who, String key) { return ask(text, who, key, false); }
 
@@ -1070,15 +1047,15 @@ final class Priv {
     /** 将内部确认来路 key 映射到弹窗类型（P3-03：精确区分链接、其他打开动作、分享、读屏与降级，不误报为浏览器或 Shizuku） */
     static String dialogKind(boolean trustable, String key) {
         if (trustable || key == null) return "";
-        return !trustable && "noask".equals(key) ? "noask"
-            : !trustable && key.startsWith("apk:") ? "apk"
-            : !trustable && ("cli:open_url".equals(key) || "dev:open:url".equals(key)) ? "url"
-            : !trustable && ("dev:open".equals(key) || key.startsWith("dev:open:")) ? "dev_open"
-            : !trustable && ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
-            : !trustable && ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
-            : !trustable && "dev:share_file".equals(key) ? "share_file"
-            : !trustable && "dev:screen".equals(key) ? "screen"
-            : !trustable && (key.startsWith("upd:") || key.startsWith("devkit:")) ? "downgrade"
+        return "noask".equals(key) ? "noask"
+            : key.startsWith("apk:") ? "apk"
+            : ("cli:open_url".equals(key) || "dev:open:url".equals(key)) ? "url"
+            : ("dev:open".equals(key) || key.startsWith("dev:open:")) ? "dev_open"
+            : ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
+            : ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
+            : "dev:share_file".equals(key) ? "share_file"
+            : "dev:screen".equals(key) ? "screen"
+            : (key.startsWith("upd:") || key.startsWith("devkit:")) ? "downgrade"
             : "";
     }
 

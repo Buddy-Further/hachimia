@@ -1937,8 +1937,6 @@ export function advanceAgyBrainToEof({ clearedAt = Date.now(), brainDir = null, 
   return { convs: cids.length, clearedAt: STATE.clearedAt };
 }
 
-export const clearAgyUsageBaseline = advanceAgyBrainToEof;
-
 export function getAgyClaudeTurns(sid) {
   const arr = sid && Object.hasOwn(STATE.claudeTurns, sid) ? STATE.claudeTurns[sid] : null;
   return new Set(Array.isArray(arr) ? arr : []);

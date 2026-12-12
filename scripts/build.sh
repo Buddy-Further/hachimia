@@ -104,10 +104,11 @@ cp "$SRC/server.mjs" "$A/assets/app/"
 cp "$SRC/boot.mjs" "$A/assets/app/"      # 网关引导：应用从安装包里读出来经 -e 交给 node（安全 5，见 gateway/boot.mjs）
 mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$SRC/gw/"*.js "$A/assets/app/gw/"     # 网关的各功能模块（含 ui-blocks.js 经典脚本）
 mkdir -p "$A/assets/app/guard"; cp "$SRC/guard/"* "$A/assets/app/guard/"       # 敏感操作再确认的钩子（见 gw/claude.mjs guardHooks）
-# 仅白名单打入 D 类按需 WebView 引擎、网关运行期高亮/词典与原生帮助/日志数据源（不再重复打入 8.8 MB fonts/ 与已退役 SPA）
-for item in pdfjs office vendor help changelog xterm.js xterm.css xterm-addon-fit.js langs.js qq-group.jpg; do
+# 仅白名单打入 D 类按需 WebView 引擎、网关运行期高亮/词典与原生帮助/日志数据源（不再重复打入 8.8 MB fonts/、langs.js 与已退役 SPA）
+for item in pdfjs office vendor help changelog xterm.js xterm.css xterm-addon-fit.js qq-group.jpg; do
   [ -e "$SRC/web/$item" ] && cp -R "$SRC/web/$item" "$A/assets/app/web/"
 done
+rm -f "$A/assets/app/web/vendor/hljs/hljs-worker.js"
 cp "$SRC/web/"lang-*.js "$A/assets/app/web/"
 rm -rf "$A/assets/native-fonts"
 node "$ROOT/scripts/extract-native-fonts.mjs" "$SRC/web/fonts" "$A/assets/native-fonts" || exit 1
@@ -253,7 +254,7 @@ mkdir -p "$A/build/classes" "$A/build/gen/ha/chi/mia" "$A/build/res-compiled" "$
 PIN_BASE=$(node -p 'require(process.argv[1]).base' "$A/assets/devkit-pin.json")
 PIN_TARGET=$(node -p 'require(process.argv[1]).target' "$A/assets/devkit-pin.json")
 cp "$NL/"libcc*.so "$A/build/lib/arm64-v8a/"
-# 先产出 assets/gwpin.json（优先复用仓库 vendored，按 devkit-pin.json 密码学校验，见 devkit.mjs gwpin、GwRuntime.java）。
+# 先产出 assets/gwpin.json（仅收网关自身执行链与 ld.so 钉子，优先复用仓库 vendored，按 devkit-pin.json 密码学校验，见 devkit.mjs gwpin、GwRuntime.java）。
 node "$ROOT/devkit/devkit.mjs" gwpin --pin "$A/assets/devkit-pin.json" --target "$PIN_TARGET" --vendored "$A/prebuilt" --out "$A/assets/gwpin.json" || exit 1
 # 优先走 --gwpin 离线产出 libldlinux.so（核对 vendored ld.so 与 gwpin.json 钉死的 sha256，不碰网络）；
 # 仅当离线未命中（如 devkit-pin.json 已升版）才回落拉取 devkit.lock.json 并按 p.lock.sha256 严格核验后产出
@@ -317,8 +318,57 @@ for rdir in "$ROOT"/third_party/androidx/res/*; do
 done
 $AAPT2 compile --dir "$A/res" -o "$A/build/res-compiled/zz-app.zip"
 EXTRA_PKGS="androidx.recyclerview:androidx.core:androidx.core.ktx:androidx.customview.poolingcontainer:androidx.annotation.experimental:androidx.lifecycle.runtime:androidx.arch.core"
+# 仅向 APK 暂存运行时真实读取的 assets（排除已拷入 app/ 的外层 bin/pre/scripts/TOOLS.md 重复副本，且 whatsnew 仅保留最新 3 版）
+APK_ASSETS="$A/build/apk-assets"
+rm -rf "$APK_ASSETS"
+mkdir -p "$APK_ASSETS/whatsnew"
+for dir in app i18n native-browser native-documents native-fonts native-terminal; do
+  [ -d "$A/assets/$dir" ] && cp -R "$A/assets/$dir" "$APK_ASSETS/"
+done
+for f in devkit-sources.txt devkit-pin.json gwpin.json; do
+  [ -f "$A/assets/$f" ] && cp "$A/assets/$f" "$APK_ASSETS/"
+done
+node -e '
+const fs = require("fs"), path = require("path");
+const [manifestPath, srcDir, dstDir] = process.argv.slice(1);
+const curVer = (fs.readFileSync(manifestPath, "utf8").match(/android:versionName="([^"]*)"/) || [])[1] || "";
+const cmpVer = (a, b) => {
+  const [ab, ...ap] = String(a).split("-"), [bb, ...bp] = String(b).split("-");
+  const x = ab.split(".").map(Number), y = bb.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  const pa = ap.join("-"), pb = bp.join("-");
+  if (!pa || !pb) return pa ? -1 : pb ? 1 : 0;
+  const seg = (s) => s.match(/\d+|\D+/g) || [];
+  const sa = seg(pa), sb = seg(pb);
+  for (let i = 0; i < Math.max(sa.length, sb.length); i++) {
+    const u = sa[i], v = sb[i];
+    if (u === undefined || v === undefined) return u === undefined ? -1 : 1;
+    const nu = /^\d/.test(u), nv = /^\d/.test(v);
+    const d = nu && nv ? +u - +v : u < v ? -1 : u > v ? 1 : 0;
+    if (d) return d;
+  }
+  return 0;
+};
+const baseOf = (v) => { const i = v.indexOf("-"); return i < 0 ? v : v.slice(0, i); };
+const files = fs.existsSync(srcDir) ? fs.readdirSync(srcDir).filter((f) => /^v.+\.md$/.test(f)) : [];
+const byVer = new Map(), stables = new Set();
+for (const f of files) {
+  const v = f.slice(1, -3).replace(/\.(zh|en)$/, "");
+  if (!byVer.has(v)) byVer.set(v, []);
+  byVer.get(v).push(f);
+  if (!v.includes("-")) stables.add(v);
+}
+const cur = curVer && curVer.includes("-") && ![...byVer.keys()].some((v) => v.includes("-") && baseOf(v) === baseOf(curVer))
+  ? baseOf(curVer) : curVer;
+const keep = [...byVer.keys()]
+  .filter((v) => !cur || cmpVer(v, cur) <= 0)
+  .filter((v) => !(v.includes("-") && stables.has(baseOf(v)) && (!cur || cmpVer(baseOf(v), cur) <= 0)))
+  .sort((a, b) => cmpVer(b, a))
+  .slice(0, 3);
+for (const v of keep) for (const f of byVer.get(v)) fs.copyFileSync(path.join(srcDir, f), path.join(dstDir, f));
+' "$MANIFEST" "$A/assets/whatsnew" "$APK_ASSETS/whatsnew" || exit 1
 $AAPT2 link -o "$A/build/unsigned.apk" -I "$AJAR" \
-  --manifest "$MANIFEST" -A "$A/assets" -0 otf -0 ttf \
+  --manifest "$MANIFEST" -A "$APK_ASSETS" -0 otf -0 ttf \
   --auto-add-overlay --java "$A/build/gen" --extra-packages "$EXTRA_PKGS" \
   "$A/build/res-compiled/androidx-"*.zip "$A/build/res-compiled/zz-app.zip"
 # FILES 里的每个文件都得真进了包（aapt2 会丢点开头的、_ 开头目录这类）：少一个，装好后 AppFiles 每次启动都判「被改过」、整个重铺

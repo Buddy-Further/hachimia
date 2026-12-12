@@ -385,7 +385,6 @@ public final class NativeChatChrome {
     }
 
     void setJumpBottomVisible(boolean v) { jumpBottom.setVisible(v); }
-    void setJumpBottomLatestMode(boolean m) { jumpBottom.setLatestMode(m); }
     void setSelectionBarVisible(boolean v) { int n = v ? View.VISIBLE : View.GONE; if (selectionBar.getVisibility() != n) selectionBar.setVisibility(n); }
 
     void setFilesAction(Runnable a) { topbarMenu.setFileAction(a); }

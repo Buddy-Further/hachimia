@@ -7,7 +7,7 @@ import { API_KEY, PROVIDER, providerBrief } from "./providers.mjs";
 import { agyEnv, claudeBlocked, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
-import { NEXT, sendJson, uiTag } from "./http.mjs";
+import { NEXT, sendJson } from "./http.mjs";
 import { QUEUE, hasActiveAcpWork } from "./queue.mjs";
 import { cmdDescs } from "./commands.mjs";
 
@@ -247,7 +247,6 @@ export async function routeCaps(req, res, u, p) {
       held: QUEUE.filter((q) => q.held).length,
       safeMode: safeMode(),
       hasLedger: !!process.env.CCAPP_LEDGER,
-      uiTag: uiTag(),
       lastSessionId: LAST_SESSION ? LAST_SESSION.id : null,
       lastSessionAt: LAST_SESSION ? LAST_SESSION.at : null,
     });

@@ -21,7 +21,7 @@ import { projectById, projectDefaults } from "./projects.mjs";
 import { isLoginMode } from "./models.mjs";
 import { lostProvider, pickProvider } from "./run.mjs";
 import { privCall } from "./usage.mjs";
-import { PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById, usdCny } from "./providers.mjs";
+import { PROVIDER_MIGRATED_FROM, isAgyOnlyMode, isLegacyRetiredProvider, isSelectableProvider, providerById, usdCny } from "./providers.mjs";
 
 // node 在安卓上可能没拿到时区（TZ 没设就是 UTC）：「每天 09:00」必须按本地时间算
 // 按系统设置取的就要跟着系统变：出差、手动改时区后，每天 09:00 要按新时区的 09:00（#107 06-012）。tick 里隔几分钟再问一次
@@ -981,7 +981,7 @@ export async function routeSched(req, res, u, p) {
     DB.missed = DB.missed.filter((m) => byId(m.taskId));
     return sendJson(res, 200, { tasks: DB.tasks.map(summary), missed: DB.missed, sids: DB.sids.slice(-2000),
       budget: { daily: DB.dailyBudget, today: costToday(), month: monthStats() },
-      allowLogin: !!DB.allowLogin, loginTasks: DB.tasks.filter(usesLogin).map((t) => t.id), fx: await Promise.race([usdCny().catch(() => null), new Promise((r) => setTimeout(() => r(null), 1500))]),   // 汇率：中文界面把美元花费换成人民币；取不到就照美元
+      allowLogin: !!DB.allowLogin, loginTasks: DB.tasks.filter(usesLogin).map((t) => t.id), fx: isAgyOnlyMode() ? null : await Promise.race([usdCny().catch(() => null), new Promise((r) => setTimeout(() => r(null), 1500))]),   // 纯 agy 模式无美元计费，跳过外部汇率请求；非纯 agy 模式把美元花费换成人民币
       running: runningNow().map((x) => x.taskId) });
   }
   if (p === "/api/sched" && req.method === "POST") {

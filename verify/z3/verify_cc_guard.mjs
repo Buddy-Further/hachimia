@@ -3,6 +3,7 @@
 // every counterexample + UNSAT check against REAL gateway/guard/cc-guard.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,7 @@ import { judge } from "../../gateway/guard/cc-guard.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SMT_FILE = path.join(HERE, "01_cc_guard.smt2");
 const GUARD_FILE = path.resolve(HERE, "../../gateway/guard/cc-guard.mjs");
-const SCRATCH = "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/z3";
+const SCRATCH = process.env.VERIFY_SCRATCH || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "hachimia-verify", "z3");
 
 function unescapeSmtString(raw) {
   // SMT-LIB2 2.6: "" -> ", \u{...} -> Unicode codepoint

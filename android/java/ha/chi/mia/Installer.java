@@ -43,7 +43,7 @@ final class Installer {
         if (gz == null) throw new IOException(Tr.t("APK 里的工具包清单坏了"));
         String name = gz.optString("file"), sha = gz.optString("sha256");
         long size = gz.optLong("bytes");
-        File done = new File(env.files, name), part = new File(env.files, name + ".part");
+        File done = new File(env.files, name);
         lastBase = pin.optString("base"); lastSha = sha;
         lastTarSha = tarInfo != null ? tarInfo.optString("sha256", null) : null;
         // 空间先算清再下：下到一半才报「No space left」，用户白等十分钟还看不懂。
@@ -551,19 +551,10 @@ final class Installer {
 
     /** @param base/sha/tarSha 这份工具包来自哪个 Release、gz 与 tar 的 sha256（本地文件安装时可为 null）—— 写进 .devkit-ok，更新检查拿它比 */
     void installDevkit(String source, String base, String sha, String tarSha) throws IOException {
+        File f = new File(source);
         // 本地文件没给 sha：自己算一个。已装记录里有了内容身份，更新检查才不会把它误认成别的版本
-        if (sha == null && !source.startsWith("http")) { ui.step(Tr.t("计算工具包校验和…")); sha = sha256(new File(source)); }
-        if (source.startsWith("http")) {
-            HttpURLConnection c = open(source);
-            try {
-                int rc = code(c, source);
-                if (rc != 200) throw new IOException("HTTP " + rc);
-                installDevkit(c.getInputStream(), c.getContentLengthLong(), source.endsWith(".gz"), base, sha, tarSha);
-            } finally { c.disconnect(); }
-        } else {
-            File f = new File(source);
-            installDevkit(new FileInputStream(f), f.length(), source.endsWith(".gz"), base, sha, tarSha);
-        }
+        if (sha == null) { ui.step(Tr.t("计算工具包校验和…")); sha = sha256(f); }
+        installDevkit(new FileInputStream(f), f.length(), source.endsWith(".gz"), base, sha, tarSha);
     }
 
     /** 本地文件（系统文件选择器给的 content://）的来源：要读两遍（先认身份、再解包），所以给个能重开的入口 */
@@ -778,26 +769,6 @@ final class Installer {
         pruneManifest(new File(env.usr, MANIFEST), new File(env.usr, LOCAL_MANIFEST), since);
         for (File dir : modDirs) pruneManifest(new File(dir, "MANIFEST"), new File(dir, "MANIFEST.local"), since);
         return modDirs;
-    }
-
-    /** 0.4.17 及以前：36 的包首次安装时，first-run 跑在「部署界面与网关」之前，LD_PRELOAD 要的 app/lib/exec-shim-bionic.so
-     *  还不在，bash 一起来就报 CANNOT LINK，first-run 整个没跑（postinst、Guile 缓存都缺）。
-     *  判据：openssh 的 postinst 在缺主机钥匙时一定会生成 —— 有 openssh、却一把主机钥匙都没有，就是没跑过 */
-    boolean firstRunMissed() {
-        if (!new File(env.usr, "libexec/devkit/postinst/openssh").isFile()) return false;
-        File[] k = new File(env.usr, "etc/ssh").listFiles((d, n) -> n.startsWith("ssh_host_") && n.endsWith("_key"));
-        return k == null || k.length == 0;
-    }
-    /** 补跑一次：基础块 + 已装好的各模块（有 .ok 的） */
-    void repairFirstRun() throws IOException {
-        java.util.List<JSONObject> modList = new java.util.ArrayList<>();
-        JSONObject mj = readModules();
-        org.json.JSONArray all = mj == null ? null : mj.optJSONArray("modules");
-        if (all != null) for (int i = 0; i < all.length(); i++) {
-            JSONObject m = all.optJSONObject(i);
-            if (m != null && !"base".equals(m.optString("kind")) && new File(new File(env.usr, m.optString("dir")), ".ok").isFile()) modList.add(m);
-        }
-        firstRuns(modList);
     }
 
     /** 换名之后的几步。可重入：中途被打断，下次启动 recover() 会再跑一遍 */
@@ -1021,10 +992,12 @@ final class Installer {
             String rel = f[2];
             long size = Long.parseLong(f[1]);
             File file = new File(env.usr, rel);
-            boolean bad = false, gone = !file.isFile();
-            if (userTouchable(rel)) gone = false;
-            else if (gone) { missing++; bad = true; }
-            else if (full && !userTouchable(rel) && (file.length() != size || !f[0].equals(sha256(file)))) { changed++; bad = true; }
+            boolean bad = false, gone = false;
+            if (!userTouchable(rel)) {
+                gone = !file.isFile();
+                if (gone) { missing++; bad = true; }
+                else if (full && (file.length() != size || !f[0].equals(sha256(file)))) { changed++; bad = true; }
+            }
             if (bad && samples.length() < 12) samples.put((gone ? Tr.t("缺失 ") : Tr.t("改动 ")) + rel);
             doneBytes += full ? size : 0;
             if ((i & 255) == 0) ui.bytes(full ? doneBytes : i, full ? bytes : lines.size());

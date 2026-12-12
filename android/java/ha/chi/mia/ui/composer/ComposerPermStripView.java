@@ -325,9 +325,6 @@ public final class ComposerPermStripView {
         return iv;
     }
 
-    static View makePrimaryBtn(Context ctx, NativeTheme theme, String text, String iconName) { return makePillBtn(ctx, theme, text, theme.tokens.onAccent, theme.tokens.accentBtn, iconName); }
-    static View makeSecondaryBtn(Context ctx, NativeTheme theme, String text, int fg, String iconName) { return makePillBtn(ctx, theme, text, fg, theme.tokens.bg3, iconName); }
-
     private static View makePermActionBtn(Context ctx, NativeTheme theme, String text, boolean primary) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
@@ -348,39 +345,6 @@ public final class ComposerPermStripView {
         d.setStroke(theme.borderPx(1f), primary ? theme.tokens.accentBtn : theme.tokens.border);
         tv.setBackground(d);
         return tv;
-    }
-
-    private static View makePillBtn(Context ctx, NativeTheme theme, String text, int fg, int bg, String iconName) {
-        LinearLayout btn = new LinearLayout(ctx);
-        btn.setOrientation(LinearLayout.HORIZONTAL);
-        btn.setGravity(Gravity.CENTER_VERTICAL);
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setStateListAnimator(null);
-        btn.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
-
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(bg);
-        d.setCornerRadius(theme.dpF(8f));
-        d.setStroke(theme.borderPx(1f), theme.tokens.border);
-        btn.setBackground(d);
-
-        if (iconName != null && !iconName.isEmpty()) {
-            ImageView iv = makeIconView(ctx, theme, iconName, fg, 13);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(13), theme.dp(13));
-            ilp.rightMargin = theme.dp(4);
-            btn.addView(iv, ilp);
-        }
-
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-        tv.setTextColor(fg);
-        tv.setTypeface(theme.uiTypeface);
-        tv.setIncludeFontPadding(false);
-        tv.setSingleLine(true);
-        btn.addView(tv);
-        return btn;
     }
 
     static ImageView makeBorderlessIconBtn(Context ctx, NativeTheme theme, String iconName, int tint, String desc) {

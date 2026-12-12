@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, PATHS, PERM_MODES, log } from "./config.mjs";
-import { readHeadFile, readSmallFile } from "./saferead.mjs";
+import { readSmallFile } from "./saferead.mjs";
 import { isObj, loadState, writeAtomic } from "./statefile.mjs";
 
 // ── 设置（模型 / 权限模式 / 目录 …）──────────────────────────────────

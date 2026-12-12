@@ -99,15 +99,15 @@ test("用户原话里打了 <system-reminder>：记录里存的是全角，按�
 
 test("导入的会话带 imported 标记，第一次接着聊会提醒", async () => {
   const { checkSession, integrityNote } = await import("../gw/integrity.mjs");
-  const { importSessions, zipBuild } = await import("../gw/sessionops.mjs");
+  const { importSessions } = await import("../gw/sessionops.mjs");
+  const { zipToFile } = await import("../gw/bigfile.mjs");
   const sid = crypto.randomUUID();
   const line = JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: sid, cwd: "/x", message: { role: "user", content: "hi" } });
-  const zip = zipBuild([
+  const zf = path.join(process.env.CCAPP_TMP, "imp-" + sid + ".zip");
+  await zipToFile(zf, [
     { name: "manifest.json", data: Buffer.from(JSON.stringify({ format: "cccodroid-sessions", sessions: [{ id: sid }] })) },
     { name: `sessions/${sid}.jsonl`, data: Buffer.from(line + "\n") },
   ]);
-  const zf = path.join(process.env.CCAPP_TMP, "imp-" + sid + ".zip");
-  fs.writeFileSync(zf, zip);
   const r = await importSessions(zf);
   assert.deepEqual(r.imported, [sid]);
   const { findSessionFile } = await import("../gw/sessions.mjs");

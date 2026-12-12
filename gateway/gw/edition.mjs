@@ -6,16 +6,9 @@ export const sealed = () => SEALED;
 /** 只给测试用 */
 export function _setSealed(v) { SEALED = !!v; }
 
-// 能让外部改写配置 / 记忆目录的环境变量：网关起的进程里一概清掉
+// 网关起的进程里清掉测试标记变量（避免发行版受环境污染）
 export const SEAL_ENV_DROP = [
   "CCAPP_TEST",
-  "CLAUDE_CONFIG_DIR",
-  "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
-  "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE",
-  "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-  "CLAUDE_CODE_USE_COWORK_PLUGINS",
-  "CLAUDE_CODE_PLUGIN_SEED_DIR",
-  "CLAUDE_CODE_MANAGED_SETTINGS_PATH",
 ];
 export function sealEnv(env) {
   if (!SEALED) return env;

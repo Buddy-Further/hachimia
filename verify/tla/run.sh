@@ -17,14 +17,7 @@ if [[ ! -f "$TLA_JAR" ]]; then
   exit 2
 fi
 
-DEFAULT_SCRATCH="$HOME/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/tla/run_meta"
-if [[ -n "${TLA_METADIR:-}" ]]; then
-  META_ROOT="$TLA_METADIR"
-elif [[ -d "$HOME/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a" ]]; then
-  META_ROOT="$DEFAULT_SCRATCH"
-else
-  META_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/hachimia-tla-meta"
-fi
+META_ROOT="${TLA_METADIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hachimia-verify/tla}"
 LOG_DIR="$META_ROOT/logs"
 mkdir -p "$LOG_DIR"
 

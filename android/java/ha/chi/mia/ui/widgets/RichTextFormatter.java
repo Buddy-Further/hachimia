@@ -206,12 +206,6 @@ public final class RichTextFormatter {
         ParagraphGeometryCache.clear();
     }
 
-    public static int cacheSizeForTest() {
-        synchronized (CACHE_LOCK) {
-            return CACHE.size();
-        }
-    }
-
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme) {
         int lhPx = theme != null
             ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))

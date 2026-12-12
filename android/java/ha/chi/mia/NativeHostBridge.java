@@ -47,7 +47,6 @@ public final class NativeHostBridge {
     // ── 编译期配置（AppConfig） ──
 
     public static String appPkg() { return AppConfig.APP_PKG; }
-    public static String mainPkg() { return AppConfig.MAIN_PKG; }
     public static boolean bridgeOnly() { return AppConfig.BRIDGE_ONLY; }
     public static boolean withDevBridge() { return AppConfig.WITH_DEV_BRIDGE; }
     public static String appLabel() { return AppConfig.APP_LABEL; }
@@ -59,7 +58,6 @@ public final class NativeHostBridge {
     private static volatile long bridgeProvedGen = -1L;
     private static final List<Runnable> BRIDGE_READY_LISTENERS = new CopyOnWriteArrayList<>();
     private static volatile BridgeShellReceiver bridgeShellReceiver;
-    public static final int MAX_GATEWAY_UPLOAD_BYTES = 32 << 20;
     public static final long MAX_STREAM_UPLOAD_BYTES = 4L << 30;
     public static final int MAX_UPLOAD_RESPONSE_BYTES = 256 << 10;
     private static final int STREAM_BUF_BYTES = 64 * 1024;
@@ -119,23 +117,6 @@ public final class NativeHostBridge {
             return hasGatewayCredentials() && !Env.currentCookie().isEmpty() && bridgeProvedGen == bridgeCredGen;
         }
     }
-    public static String bridgeWorkspaceDir() { return Env.bridgeWorkspaceDir(); }
-
-    public static void applyBridge(String host, int port, String token, String spawnKey, String workspaceDir) {
-        synchronized (BRIDGE_PROOF_LOCK) {
-            bridgeProvedGen = -1L;
-            bridgeCredGen++;
-            Env.applyBridge(host, port, token, spawnKey, workspaceDir);
-        }
-    }
-
-    public static void clearBridge() {
-        synchronized (BRIDGE_PROOF_LOCK) {
-            bridgeProvedGen = -1L;
-            bridgeCredGen++;
-            Env.clearBridge();
-        }
-    }
 
     static void invalidateGatewayProof() {
         synchronized (BRIDGE_PROOF_LOCK) {
@@ -191,10 +172,6 @@ public final class NativeHostBridge {
         return Env.fetchStatic(pathAndQuery);
     }
 
-    public static String workspacePath(Context ctx) {
-        return new Env(ctx).workspace().getPath();
-    }
-
     public static void requestPickDevkit(Activity act) {
         if (act instanceof MainActivity ma) ma.requestPickDevkitFromUi();
     }
@@ -209,7 +186,6 @@ public final class NativeHostBridge {
 
     // ── 多语言（Tr） ──
 
-    public static void initTr(Context ctx) { Tr.init(ctx); }
     public static void setLang(String code) { Tr.set(code); }
     public static String t(String zh) { return Tr.t(zh); }
     public static String f(String zh, Object... args) { return Tr.f(zh, args); }
@@ -272,18 +248,6 @@ public final class NativeHostBridge {
         return Camera.shrink(file);
     }
 
-    public static void notifyForeground(Context ctx) {
-        Notify.get(ctx).onForeground();
-    }
-
-    public static void notifyBackground(Context ctx) {
-        Notify.get(ctx).onBackground();
-    }
-
-    public static boolean isUiDark(Context ctx) {
-        return ha.chi.mia.ui.theme.UiPaletteCompat.night(ctx);
-    }
-
     public static String wallColor(Context ctx) {
         if (ctx == null || Build.VERSION.SDK_INT < 31) return "";
         try {
@@ -322,11 +286,9 @@ public final class NativeHostBridge {
             case "ic_usage" -> R.drawable.ic_usage;
             case "ic_help" -> R.drawable.ic_help;
             case "ic_changelog" -> R.drawable.ic_changelog;
-            case "ic_customize" -> R.drawable.ic_customize;
             case "ic_clip" -> R.drawable.ic_clip;
             case "ic_open_in_new" -> R.drawable.ic_open_in_new;
             case "ic_send" -> R.drawable.ic_send;
-            case "ic_stop" -> R.drawable.ic_stop;
             case "ic_stop_solid" -> R.drawable.ic_stop_solid;
             case "ic_file" -> R.drawable.ic_file;
             case "ic_paperclip" -> R.drawable.ic_paperclip;
@@ -393,7 +355,6 @@ public final class NativeHostBridge {
             case "ic_lock" -> R.drawable.ic_lock;
             case "ic_shield_check" -> R.drawable.ic_shield_check;
             case "ic_gauge" -> R.drawable.ic_gauge;
-            case "ic_info" -> R.drawable.ic_info;
             case "ic_play" -> R.drawable.ic_play;
             case "ic_skip" -> R.drawable.ic_skip;
             case "ic_color_palette" -> R.drawable.ic_color_palette;
@@ -465,23 +426,6 @@ public final class NativeHostBridge {
         return "upload.bin";
     }
 
-    public static byte[] readContentBytes(Context ctx, Uri uri, int maxBytes) throws IOException {
-        if (ctx == null || uri == null) throw new IOException("empty uri");
-        int cap = maxBytes > 0 ? maxBytes : (32 << 20);
-        try (java.io.InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("无法读取所选文件");
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[16384];
-            int total = 0;
-            for (int n; (n = in.read(buf)) > 0; ) {
-                total += n;
-                if (total > cap) throw new IOException("文件超过桥接直传上限（" + (cap >> 20) + " MB）");
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
-        }
-    }
-
     /** 截获当前应用窗口画面并缩放到长边 <= 1600 的 PNG 字节（供无 priv 桥接模式截屏兜底）。 */
     public static byte[] captureWindowPngBytes(Activity act) {
         if (act == null || act.getWindow() == null) return null;
@@ -541,7 +485,6 @@ public final class NativeHostBridge {
     public static void guardServiceWorkers() {
         MainActivity.guardServiceWorkers();
     }
-
     /** 流式上传本地 File 到主力网关（两遍 SHA-256 + 固定长度直传，解除 32/36MB 内存上限）。 */
     public static UploadedGatewayFile uploadFileStreamViaGateway(File file, String displayName) throws IOException {
         return uploadFileStreamViaGateway(file, displayName, null);
@@ -772,47 +715,6 @@ public final class NativeHostBridge {
         StringBuilder sb = new StringBuilder(b.length * 2);
         for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x & 0xff));
         return sb.toString();
-    }
-
-    /** 桥接模式下不直写 0700 workspace，改经 POST /api/upload 上传到主力网关（文件与回执均做硬字节上限防护，B3-06） */
-    public static String uploadFileViaGateway(File file) throws IOException {
-        if (file == null || !file.isFile()) return null;
-        if (file.length() > MAX_GATEWAY_UPLOAD_BYTES) {
-            throw new IOException("文件超过桥接直传上限（" + (MAX_GATEWAY_UPLOAD_BYTES >> 20) + " MB）");
-        }
-        byte[] body = readFileBytesBounded(file, MAX_GATEWAY_UPLOAD_BYTES);
-        String encoded = Uri.encode(file.getName());
-        HttpURLConnection conn = Env.gateway("POST", "/api/upload?name=" + encoded, body);
-        conn.setConnectTimeout(3000);
-        conn.setReadTimeout(15000);
-        conn.setDoOutput(true);
-        conn.setFixedLengthStreamingMode(body.length);
-        conn.setRequestProperty("Content-Type", "application/octet-stream");
-        try {
-            try (java.io.OutputStream out = conn.getOutputStream()) {
-                out.write(body);
-            }
-            if (conn.getResponseCode() != 200) return null;
-            byte[] respBytes = readStreamBounded(conn.getInputStream(), MAX_UPLOAD_RESPONSE_BYTES, "上传回执超过大小上限");
-            org.json.JSONObject jo = new org.json.JSONObject(new String(respBytes, java.nio.charset.StandardCharsets.UTF_8));
-            String p = jo.optString("path", "");
-            return p.isEmpty() ? null : p;
-        } catch (org.json.JSONException e) {
-            throw new IOException("upload response parse failed", e);
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    public static byte[] readFileBytesBounded(File file, int maxBytes) throws IOException {
-        int cap = maxBytes > 0 ? maxBytes : MAX_GATEWAY_UPLOAD_BYTES;
-        if (file == null || !file.isFile()) throw new IOException("empty file");
-        if (file.length() > cap) {
-            throw new IOException("文件超过上传上限（" + cap + " 字节）");
-        }
-        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
-            return readStreamBounded(in, cap, "文件超过上传上限（" + cap + " 字节）");
-        }
     }
 
     private static byte[] readStreamBounded(java.io.InputStream in, int maxBytes, String errMsg) throws IOException {

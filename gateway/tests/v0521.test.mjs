@@ -38,20 +38,21 @@ test("最新用量：压缩边界之后没有回复时取压缩后的数，不�
   assert.equal(await latestContextTokens(c.file), null);
 });
 
-test("按锚点（书签 / 上次读到）打开：首屏带最新用量；往后翻页不带（#89）", async () => {
-  const { routeSessions } = await import("../gw/sessions.mjs");
-  const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); if ((await routeSessions(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end(); });
+test("按锚点（书签 / 上次读到）打开与 after 往后翻页：首屏带最新用量（#89）", async () => {
+  const { routeNative } = await import("../gw/native.mjs");
+  const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); if ((await routeNative(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end(); });
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok)); after(() => srv.close());
-  const get = async (q) => (await fetch(`http://127.0.0.1:${srv.address().port}/api/session/${q}`)).json();
+  const get = async (q) => (await fetch(`http://127.0.0.1:${srv.address().port}/api/native/session/${q}`)).json();
   const lines = [];
   for (let i = 0; i < 30; i++) lines.push(user("问 " + i), bot("答 " + i, 1000 * (i + 1)));
   const s = session(lines);
   const anchor = s.L[2].uuid;                       // 第二轮的提问：锚点附近的用量是 2000，最新的是 30000
-  const first = await get(`${s.sid}?limit=4&anchor=${anchor}`);
-  assert.ok(first.items.length > 0 && first.next < first.size);
+  const first = await get(`${s.sid}?limit=36&anchor=${anchor}`);
+  assert.ok(first.blocks.length > 0 && first.hasMoreNewer && first.nextCursor);
   assert.equal(first.contextTokens, 30000, "首屏要报这个会话最新的用量，不是锚点附近的");
-  const next = await get(`${s.sid}?limit=4&after=${first.next}`);
-  assert.equal(next.contextTokens, undefined, "往后翻页不该带用量");
-  const back = await get(`${s.sid}?limit=40`);
+  const next = await get(`${s.sid}?limit=36&after=${encodeURIComponent(first.nextCursor)}`);
+  assert.ok(next.blocks.length > 0 && next.anchored === false, "after= 往后翻页应正常返回后续块且 anchored=false");
+  assert.notEqual(next.cursor, first.cursor, "after= 游标应向前推进");
+  const back = await get(`${s.sid}?limit=120`);
   assert.equal(back.contextTokens, 30000);           // 倒着读的首屏照旧
 });

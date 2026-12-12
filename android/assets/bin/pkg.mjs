@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
-import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { spawnSync, execFileSync } from "node:child_process";
 import { TERMUX_KEYS, verifyDetached } from "./pgp.mjs";     // 正本在 devkit/pgp.mjs，打包时拷到这旁边
 import { verifyLock } from "./lockcheck.mjs";                // devkit.lock.json 的 ed25519 验签（196-供应链.4）
 

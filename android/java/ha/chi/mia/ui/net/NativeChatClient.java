@@ -113,27 +113,6 @@ public final class NativeChatClient {
         return doGetBytes(path, cap);
     }
 
-    /** 触发开发期工作区 ui-blocks.js 即时热重载检查（正式包自动返回 403）。 */
-    public static boolean triggerDevReload(Context ctx) {
-        if (!NativeHostBridge.hasProvedGatewayCredentials()) {
-            if (DevBridgeClient.refreshAndProve(ctx) != null) return false;
-        }
-        HttpURLConnection conn = null;
-        try {
-            conn = NativeHostBridge.openGateway("POST", "/api/native/reload", new byte[0]);
-            conn.setConnectTimeout(2500);
-            conn.setReadTimeout(5000);
-            conn.setDoOutput(true);
-            conn.setFixedLengthStreamingMode(0);
-            return conn.getResponseCode() == 200;
-        } catch (IOException e) {
-            Log.w(TAG, "触发热重载失败: " + e.getMessage());
-            return false;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
     private static BytesResult doGetBytes(String path, int maxBytes) {
         HttpURLConnection conn = null;
         try {

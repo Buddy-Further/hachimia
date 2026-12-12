@@ -213,7 +213,6 @@ public final class ComposerPillBar extends LinearLayout {
         containerBg.configure(style.bgColor(), style.strokeColor(), style.strokeColor(),
             false, borderInset, theme.dpF(style.cornerDp()),
             0, 0f, 0f);
-        containerBg.setSoftHalo(0, 0f);
         int padV = theme.dp(style.containerPadVDp()) + borderInset;
         containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
         setMinimumHeight(theme.dp(style.minHeightDp()));

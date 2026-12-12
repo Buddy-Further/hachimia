@@ -192,18 +192,6 @@ final class NativeDetailDialogs {
         return dlg;
     }
 
-    static void showQuotaDialog(Context ctx, NativeTheme theme, ComposerModels.QuotaBrief quota) {
-        String msg = quota != null && quota.hasData()
-            ? (quota.detail().isEmpty() ? quota.shortLabel() : quota.detail())
-            : NativeTheme.t("当前暂无额度或账本统计数据。");
-        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
-            .setTitle(NativeTheme.t("额度速览"))
-            .setMessage(msg)
-            .setPositiveButton(NativeTheme.t("好"), null)
-            .create();
-        showNoAnim(dlg, theme);
-    }
-
     private static void showNoAnim(AlertDialog dlg, NativeTheme theme) {
         Window w = dlg.getWindow();
         if (w != null && theme != null) {

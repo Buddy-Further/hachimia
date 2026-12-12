@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import { PATHS, log, reqLang, tr } from "./config.mjs";
 import { localAddr, staticMac } from "./access.mjs";
 import { APP } from "./appfiles.mjs";
@@ -130,39 +129,6 @@ export function readBodyBuf(req, max = 64 * 1024 * 1024) {
 }
 
 // ── HTTP 小工具：回 JSON、静态文件、读请求体 ───────────────────────────
-export function uiTag() {
-  let t = 0;
-  let files = [];
-  try { files = fs.readdirSync(PATHS.web); } catch {}
-  files = files.concat(appParts().map((f) => "app/" + f));   // app.js 的分段改了也算
-  for (const f of files) {
-    try { t = Math.max(t, fs.statSync(path.join(PATHS.web, f)).mtimeMs); } catch {}
-  }
-  return Math.round(t);
-}
-
-// app.js 的源码按功能拆在 web/app/ 下（文件名带序号），这里按文件名顺序原样拼成一个文件下发：
-// 浏览器拿到的仍是同一个闭包，和拆之前逐字节相同。报错里的 app.js 行号用 node scripts/appjs.mjs --line N 对回分段
-export function appParts() {
-  try { return fs.readdirSync(path.join(PATHS.web, "app")).filter((f) => f.endsWith(".js")).sort(); } catch { return []; }
-}
-let appCache = { key: "", data: null };
-export function appJs() {
-  const dir = path.join(PATHS.web, "app"), parts = appParts();
-  if (!parts.length) return null;
-  // 部署出来的那份：分段集合也要和清单一样 —— 删掉权限卡片那一段，剩下的每段哈希都对，界面就再也不出确认卡片
-  if (APP && parts.join("/") !== APP.list("web/app/").filter((f) => f.endsWith(".js")).join("/")) { APP.restart("web/app/（分段增删）"); return null; }
-  const st = parts.map((f) => fs.statSync(path.join(dir, f)));
-  const key = parts.map((f, i) => `${f}:${st[i].mtimeMs}:${st[i].size}`).join("|");
-  if (appCache.key !== key) {
-    const bufs = parts.map((f) => fs.readFileSync(path.join(dir, f)));
-    // 部署出来的那份：每段都得和安装包对得上（见 appfiles.mjs），有一段不对整个不发
-    if (APP && !parts.every((f, i) => APP.served(path.relative(path.dirname(PATHS.web), path.join(dir, f)), bufs[i], st[i]))) return null;
-    appCache = { key, data: Buffer.concat(bufs) };
-  }
-  return appCache.data;
-}
-
 export function sendJson(res, code, obj) {
   if (obj && typeof obj.message === "string" && res.req) obj = { ...obj, message: tr(reqLang(res.req), obj.message) };
   const b = Buffer.from(JSON.stringify(obj));
@@ -187,40 +153,6 @@ const macHdr = (req, data) => {
   const m = staticMac(req.headers["x-cc-nonce"], String(req.url || ""), data, localAddr(req));
   return m ? { "x-cc-mac": m } : {};
 };
-// 面向外部局域网浏览器的静态文本 Gzip 缓存：
-//   · App 内 WebView（Env.fetchStatic）自带 X-CC-Nonce 且声明 Accept-Encoding: identity，绝不走压缩路径，零影响 HMAC 验签契约；
-//   · 外部浏览器声明 Accept-Encoding 含 gzip（且未 q=0 禁用）时，对 ≥4KB 的文本资源返回缓存的 gzip 响应，首屏传输体积减少 ~68%。
-const GZIP_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".webmanifest"]);
-const GZIP_MIN = 4096, GZIP_CACHE_MAX = 64;
-const gzipCache = new Map();
-function wantsGzip(req, ext, size) {
-  if (req.method === "HEAD" || req.headers["x-cc-nonce"]) return false;
-  if (size < GZIP_MIN || !GZIP_EXT.has(ext)) return false;
-  const ae = String(req.headers["accept-encoding"] || "");
-  for (const part of ae.split(",")) {
-    const segs = part.split(";").map((s) => s.trim()).filter(Boolean);
-    if (!segs.length || !/^(?:gzip|x-gzip)$/i.test(segs[0])) continue;
-    let q = 1;
-    for (let i = 1; i < segs.length; i++) {
-      const qm = /^q\s*=\s*([0-9.]+)$/i.exec(segs[i]);
-      if (qm) q = Number(qm[1]);
-    }
-    return Number.isFinite(q) && q > 0;
-  }
-  return false;
-}
-function gzipCached(cacheKey, data) {
-  if (gzipCache.has(cacheKey)) {
-    const hit = gzipCache.get(cacheKey);
-    gzipCache.delete(cacheKey); gzipCache.set(cacheKey, hit);
-    return hit;
-  }
-  const gz = zlib.gzipSync(data, { level: 6 });
-  const out = gz.length < data.length ? gz : null;
-  if (gzipCache.size >= GZIP_CACHE_MAX) gzipCache.delete(gzipCache.keys().next().value);
-  gzipCache.set(cacheKey, out);
-  return out;
-}
 const miss404 = { at: 0, n: 0 };
 // 静态回应整份读进内存再发：一条连接上流水线堆一大串请求、却不读回应，没发出去的回应全积在内存里，
 // 不要凭据就能把网关撑到 OOM（0.6.9 审计 199 H-1）。按连接、按全局记「排着还没发完」的字节数，超了就不再接
@@ -248,19 +180,6 @@ export function serveStatic(req, res, urlPath) {
   let rel = urlPath === "/" ? "/index.html" : urlPath;
   rel = rel.replace(/^\/+/, "");
   if (rel.includes("..")) return sendJson(res, 403, { error: "forbidden" });
-  if (rel === "app.js") {
-    const data = appJs();
-    if (!data && APP?.restartWanted) return sendJson(res, 503, { error: "app files modified" });
-    if (data) {
-      const gz = wantsGzip(req, ".js", data.length) ? gzipCached("app.js:" + appCache.key, data) : null;
-      const body = gz || data;
-      if (!staticBudget(req, res, body.length)) return;
-      const hdr = { "content-type": MIME[".js"], "content-length": body.length, "cache-control": "no-store", "vary": "accept-encoding", ...STATIC_SAFE, ...macHdr(req, data) };
-      if (gz) hdr["content-encoding"] = "gzip";
-      res.writeHead(200, hdr);
-      return res.end(body);
-    }
-  }
   const full = path.join(PATHS.web, rel);
   let st = null;
   if (full.startsWith(PATHS.web + path.sep)) { try { st = fs.statSync(full); } catch {} }
@@ -278,19 +197,14 @@ export function serveStatic(req, res, urlPath) {
   const data = fs.readFileSync(full);
   if (APP && !APP.served(path.relative(path.dirname(PATHS.web), full), data, st)) return sendJson(res, 503, { error: "app files modified" });
   const ext = path.extname(full).toLowerCase();
-  const gz = wantsGzip(req, ext, data.length) ? gzipCached(`${full}:${st.mtimeMs}:${st.size}`, data) : null;
-  const body = gz || data;
-  const hdr = {
+  res.writeHead(200, {
     "content-type": MIME[ext] || "application/octet-stream",
-    "content-length": body.length,
+    "content-length": data.length,
     "cache-control": "no-store",
     ...STATIC_SAFE,
     ...macHdr(req, data),
-  };
-  if (GZIP_EXT.has(ext)) hdr["vary"] = "accept-encoding";
-  if (gz) hdr["content-encoding"] = "gzip";
-  res.writeHead(200, hdr);
-  res.end(body);
+  });
+  res.end(data);
 }
 
 export function readBody(req) {

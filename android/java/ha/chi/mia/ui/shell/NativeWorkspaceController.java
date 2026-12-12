@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,16 +19,15 @@ import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusModels;
-import ha.chi.mia.ui.model.NativeProviderSettingsValues.Providers;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.SessionSummary;
+import ha.chi.mia.ui.model.SettingsProviderModels;
 import ha.chi.mia.ui.model.WorkspaceDirPolicy;
 import ha.chi.mia.ui.net.NativeActionClient;
-import ha.chi.mia.ui.net.NativeProviderSettingsClient;
+import ha.chi.mia.ui.net.SettingsProviderClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -52,7 +52,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     private final NativeWorkspaceActions actions;
     private final NativeSessionMetaSync metaSync;
     private final NativeWorkspaceComposerRouter composerRouter;
-    private final NativeProviderSettingsClient accountClient;
+    private final boolean enableAccountSync;
 
     private volatile boolean destroyed;
     private final ha.chi.mia.ui.model.PermModeScopeTracker permModeTracker = new ha.chi.mia.ui.model.PermModeScopeTracker();
@@ -61,7 +61,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     private List<LiveStatusModels.TaskItem> currentTasks = List.of();
     private String lastSseTasksSid = "";
     private long lastSseTasksAtMs;
-    private Providers accountProviders;
+    private SettingsProviderModels.ProvidersData accountProviders;
     private long accountRead;
     private long lastObservedGen = -1L, lastObservedDurMs = -1L;
     private int lastObservedOutTok = -1;
@@ -79,7 +79,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         this.composer = composer; this.onCloseDrawerIfOverlay = onCloseDrawerIfOverlay;
         this.drawerCtrl = new NativeDrawerController(act, ui, io, drawer, chatView, this);
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
-        this.accountClient = tools == null ? null : new NativeProviderSettingsClient(act);
+        this.enableAccountSync = tools != null;
         Runnable openUsage = () -> openPageOrFallback("usage", metaSync::onOpenUsageDetail);
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
             () -> openPageOrFallback("projects", null),
@@ -121,7 +121,6 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     DrawerCallbacks drawerCallbacks() { return drawerProxy; }
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
     NativeSessionMetaSync metaSync() { return metaSync; }
-    void setOnOpenPath(Consumer<String> openPath) { this.openPathHandler = openPath; }
     void setOnOpenLoginTerminal(Consumer<String> openLoginTerm) { this.openLoginTermHandler = openLoginTerm; }
     void setOnWorkingDirChanged(Consumer<String> workingDir) { this.workingDirHandler = workingDir; }
     void setStreamEventSink(Consumer<NativeStreamEvent> sink) { this.streamEventSink = sink; }
@@ -172,7 +171,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
 
     void destroy() {
         destroyed = true; actions.destroy(); NativeWorkspaceSessionOps.dismissUndoBannerFor(chatView);
-        drawerCtrl.dismissDialogs(); if (accountClient != null) accountClient.close();
+        drawerCtrl.dismissDialogs();
         metaSync.destroy(); NativeDetailDialogs.dismissQuotaPopover(); ui.removeCallbacksAndMessages(null); io.shutdownNow();
     }
 
@@ -416,23 +415,28 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     }
 
     private void refreshAccountProviders() {
-        if (destroyed || io.isShutdown() || accountClient == null) return;
+        if (destroyed || io.isShutdown() || !enableAccountSync) return;
         long ticket = ++accountRead;
+        Context appCtx = act.getApplicationContext(), reqCtx = appCtx != null ? appCtx : act;
         io.execute(() -> {
-            Providers loaded;
-            try { loaded = accountClient.readProviders(); } catch (IOException unavailable) { return; }
+            SettingsProviderClient.ProvidersResult res = SettingsProviderClient.fetchProviders(reqCtx);
+            if (!res.ok() || res.data() == null || res.data().activeId().isEmpty()) return;
+            SettingsProviderModels.ProvidersData loaded = res.data();
             ui.post(() -> { if (!destroyed && ticket == accountRead) { accountProviders = loaded; syncDrawerAccountInfo(); } });
         });
     }
 
-    private void syncDrawerAccountInfo() {
-        // The drawer shows the gateway account, not a model pinned only to the open session.
-        String id = accountProviders == null ? snapshot.provider() : accountProviders.active();
-        if (id.isEmpty()) return;
+    public static String resolveDrawerAccountLabel(SettingsProviderModels.ProvidersData accountProviders, String snapshotProvider, boolean en) {
+        String id = (accountProviders != null && !accountProviders.activeId().isEmpty())
+            ? accountProviders.activeId() : (snapshotProvider == null ? "" : snapshotProvider);
+        if (id.isEmpty()) return "";
         var provider = accountProviders == null ? null : accountProviders.find(id);
-        String label = provider == null ? id : provider.label();
-        if (provider != null && !NativeHostBridge.lang().startsWith("zh") && !provider.labelEn().isEmpty()) label = provider.labelEn();
-        drawer.setAccountInfo(label);
+        return provider == null ? id : provider.localizedLabel(en);
+    }
+
+    private void syncDrawerAccountInfo() {
+        String label = resolveDrawerAccountLabel(accountProviders, snapshot.provider(), !NativeHostBridge.lang().startsWith("zh"));
+        if (!label.isEmpty()) drawer.setAccountInfo(label);
     }
 
     private void tryAdoptFromSnapshot() {

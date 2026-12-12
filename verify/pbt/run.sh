@@ -13,7 +13,7 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-DEFAULT_SCRATCH="/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/pbt"
+DEFAULT_SCRATCH="${XDG_CACHE_HOME:-$HOME/.cache}/hachimia-verify/pbt"
 SCRATCH="${PBT_SCRATCH_DIR:-$DEFAULT_SCRATCH}"
 CLASSES="$SCRATCH/classes"
 STRICT=0

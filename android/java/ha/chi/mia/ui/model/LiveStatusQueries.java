@@ -3,9 +3,7 @@ package ha.chi.mia.ui.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -220,77 +218,5 @@ public final class LiveStatusQueries {
             }
         }
         return new ChatSubtitleStatus(sseConnected ? SubtitleKind.READY : SubtitleKind.CONNECTING, 0);
-    }
-
-    /** 将原生 SSE 权威 LiveSnapshot 编码为隔离 Web Surface 可消费的轻量 srv 状态对象（0 重复 SSE）。 */
-    public static Map<String, Object> toSurfaceLiveState(LiveStatusModels.LiveSnapshot snap) {
-        LiveStatusModels.LiveSnapshot s = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
-        Map<String, Object> out = new LinkedHashMap<>();
-        List<Map<String, Object>> runs = new ArrayList<>(s.runs().size());
-        for (LiveStatusModels.ActiveRunInfo r : s.runs()) {
-            Map<String, Object> rm = new LinkedHashMap<>();
-            rm.put("id", r.id());
-            if (!r.cid().isEmpty()) rm.put("cid", r.cid());
-            if (!r.sessionId().isEmpty()) rm.put("sessionId", r.sessionId());
-            if (!r.text().isEmpty()) rm.put("text", r.text());
-            if (!r.cwd().isEmpty()) rm.put("cwd", r.cwd());
-            if (!r.follow().isEmpty()) rm.put("follow", r.follow());
-            rm.put("startedAt", r.startedAt());
-            rm.put("idle", r.idle());
-            rm.put("sealed", r.sealed());
-            if (!r.permMode().isEmpty()) rm.put("permMode", r.permMode());
-            List<Map<String, Object>> perms = new ArrayList<>(r.perms().size());
-            for (LiveStatusModels.PendingPermInfo p : r.perms()) {
-                Map<String, Object> pm = new LinkedHashMap<>();
-                pm.put("id", p.id());
-                pm.put("runId", r.id());
-                perms.add(pm);
-            }
-            rm.put("perms", perms);
-            rm.put("bg", r.bgList().size());
-            runs.add(rm);
-        }
-        out.put("runs", runs);
-
-        List<Map<String, Object>> intr = new ArrayList<>(s.interrupted().size());
-        for (LiveStatusModels.InterruptedRun it : s.interrupted()) {
-            Map<String, Object> im = new LinkedHashMap<>();
-            im.put("id", it.id());
-            if (!it.sessionId().isEmpty()) im.put("sessionId", it.sessionId());
-            if (!it.text().isEmpty()) im.put("text", it.text());
-            if (!it.cause().isEmpty()) im.put("cause", it.cause());
-            im.put("at", it.at());
-            intr.add(im);
-        }
-        out.put("interrupted", intr);
-
-        List<Map<String, Object>> queue = new ArrayList<>(s.queue().size());
-        for (LiveStatusModels.QueueEntry q : s.queue()) {
-            Map<String, Object> qm = new LinkedHashMap<>();
-            qm.put("id", q.id());
-            if (!q.cid().isEmpty()) qm.put("cid", q.cid());
-            if (!q.sessionId().isEmpty()) qm.put("sessionId", q.sessionId());
-            if (!q.follow().isEmpty()) qm.put("follow", q.follow());
-            qm.put("at", q.at());
-            queue.add(qm);
-        }
-        out.put("queue", queue);
-
-        Map<String, Object> acpBg = new LinkedHashMap<>();
-        for (Map.Entry<String, List<LiveStatusModels.BgTaskInfo>> e : s.acpBg().entrySet()) {
-            if (e.getValue() == null || e.getValue().isEmpty()) continue;
-            List<Map<String, Object>> list = new ArrayList<>(e.getValue().size());
-            for (LiveStatusModels.BgTaskInfo b : e.getValue()) {
-                Map<String, Object> bm = new LinkedHashMap<>();
-                bm.put("id", b.id());
-                bm.put("type", b.type());
-                bm.put("desc", b.desc());
-                list.add(bm);
-            }
-            acpBg.put(e.getKey(), list);
-        }
-        out.put("acpBg", acpBg);
-        out.put("maxParallel", s.maxParallel());
-        return out;
     }
 }

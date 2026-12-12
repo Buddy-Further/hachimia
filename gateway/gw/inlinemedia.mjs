@@ -129,57 +129,6 @@ export function sniffMedia(buf, extHint = "") {
   return null;
 }
 
-function safeReadMedia(f) {
-  let fd = -1;
-  try {
-    const r = checkMedia(f);
-    if (!r) return null;
-    const c = fs.constants;
-    fd = fs.openSync(r.file, c.O_RDONLY | c.O_NOFOLLOW | (c.O_NONBLOCK || 0));
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.dev !== r.dev || st.ino !== r.ino || st.size <= 0 || st.size > MEDIA_MAX_BYTES) {
-      return null;
-    }
-    if (r.readonly && st.nlink !== 1) return null;
-    const buf = Buffer.alloc(st.size);
-    let off = 0;
-    while (off < buf.length) {
-      const n = fs.readSync(fd, buf, off, buf.length - off, off);
-      if (!n) break;
-      off += n;
-    }
-    if (off <= 0) return null;
-    return { file: r.file, buf: buf.subarray(0, off) };
-  } catch (e) {
-    log(`[媒体随消息] 读取 ${path.basename(String(f || ""))} 失败: ${e?.message || e}`);
-    return null;
-  } finally {
-    if (fd >= 0) {
-      try { fs.closeSync(fd); } catch { /* 关闭文件描述符失败可忽略 */ }
-    }
-  }
-}
-
-function buildMediaEntry(f) {
-  const res = safeReadMedia(f);
-  if (!res) {
-    log(`[媒体随消息] ${path.basename(f)} 跳过（空文件、超 ${Math.round(MEDIA_MAX_BYTES / (1024 * 1024))}MB 上限或无权限），保留 @路径`);
-    return null;
-  }
-  const info = sniffMedia(res.buf, path.extname(res.file));
-  if (!info) {
-    log(`[媒体随消息] ${path.basename(res.file)} 魔数校验未通过，保留 @路径`);
-    return null;
-  }
-  return {
-    kind: info.kind,
-    mimeType: info.mimeType,
-    data: res.buf.toString("base64"),
-    uri: pathToFileURL(res.file).href,
-    file: res.file,
-  };
-}
-
 async function safeReadMediaAsync(f, { allowedKinds = null, maxBytes = MEDIA_MAX_BYTES } = {}) {
   let fh = null;
   try {
@@ -277,16 +226,6 @@ export async function resolveMediaEntries(media, promptCaps = null, { maxTotalBy
       continue;
     }
     if (m.data && m.mimeType) out.push(m);
-  }
-  return out;
-}
-
-/** 同步提取消息中的多媒体块（兼容旧调用方与单测） */
-export function inlineMediaSync(msg) {
-  const out = [];
-  for (const f of mediaRefs(msg)) {
-    const item = buildMediaEntry(f);
-    if (item) out.push(item);
   }
   return out;
 }

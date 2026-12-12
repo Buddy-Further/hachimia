@@ -342,11 +342,6 @@ public final class ComposerView extends LinearLayout {
         metaBar.setTurnStats(this.lastTurnDurationMs, this.lastTurnOutputTokens);
     }
 
-    public void setRunStartedAt(long runStartedAtMs) {
-        this.lastRunStartedAtMs = runStartedAtMs > 0L ? runStartedAtMs : 0L;
-        metaBar.updateRunTimer(busy, this.lastRunStartedAtMs);
-    }
-
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) { updateModelAndQuota(info, quota, null); }
 
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota, String fallbackModel) {

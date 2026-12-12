@@ -11,6 +11,7 @@ import { CFG, PATHS } from "../gw/config.mjs";
 import { MISC, NAMES, PINS, findSessionFile, routeSessions, saveMisc, saveNames, savePins, sessionPresence } from "../gw/sessions.mjs";
 import { LAST_SESSION, TRASH_HOOKS, rememberSession } from "../gw/runs.mjs";
 import * as ops from "../gw/sessionops.mjs";
+import { zipToFile } from "../gw/bigfile.mjs";
 import * as sessmodel from "../gw/sessmodel.mjs";
 import * as integration from "../gw/integrity.mjs";
 
@@ -427,16 +428,16 @@ test("同号槽位不能覆盖；旧版槽位彻底删除不碰同号活副本�
 // ── 导出 / 导入 ──
 test("失败的清理先收口；批量清理锁住后面的同号导入，最终只发布一份", async (t) => {
   const first = makeSession(), s = withSide(makeSession());
-  const pack = (name) => {
+  const pack = async (name) => {
     const f = path.join(CFG.home, name + ".zip");
-    fs.writeFileSync(f, ops.zipBuild([
+    await zipToFile(f, [
       { name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", sessions: [{ id: s.sid, renamed: true, title: name }] }) },
       { name: `sessions/${s.sid}.jsonl`, data: s.text.replace(s.q, name) },
       { name: `sessions/${s.sid}/data.txt`, data: name },
-    ]));
+    ]);
     return f;
   };
-  const a = pack("zip-a"), b = pack("zip-b");
+  const a = await pack("zip-a"), b = await pack("zip-b");
   const hist = path.join(CFG.home, ".claude", "file-history", s.sid);
   fs.mkdirSync(hist, { recursive: true });
   delete NAMES[s.sid]; assert(saveNames());

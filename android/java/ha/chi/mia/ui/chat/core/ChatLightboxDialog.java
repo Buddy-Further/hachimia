@@ -66,12 +66,6 @@ public final class ChatLightboxDialog {
         };
     }
 
-    /** 纯 JVM 可测路径归一化与 brain 只读目录检测（对齐 Web openLightbox normPath）。 */
-    public static boolean isBrainReadonlyPath(String rawPath) {
-        String norm = normalizePath(rawPath);
-        return norm.contains("/.gemini/antigravity-cli/brain/");
-    }
-
     /** 仅拦截不可分享的内部/隐藏 brain 路径（对齐 Web 01-core.js isBlockedBrainPath 与 Share.isBrainArtifact）。 */
     public static boolean isBlockedBrainSharePath(String rawPath) {
         String norm = normalizePath(rawPath);

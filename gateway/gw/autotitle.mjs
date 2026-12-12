@@ -11,14 +11,14 @@ import { ucPending } from "./userconf.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
 import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
-import { PROVIDER, flushBill, hasAcpKeyChannel, isOpenAiConfiguredModel, keyOf, noteTokenDelta, resolveOpenAiModel } from "./providers.mjs";
+import { PROVIDER, flushBill, hasAcpKeyChannel, isOpenAiConfiguredModel, keyOf, resolveOpenAiModel } from "./providers.mjs";
 import { ensureOpenAiIngress, openAiIngressFor } from "./openaicompat.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
 import { publish } from "./bus.mjs";
-import { flushUsage, usageAdd } from "./usage.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrainConv } from "./agy-usage.mjs";
+import { flushUsage } from "./usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrainConv } from "./agy-usage.mjs";
 
 const CJK = /[㐀-鿿豈-﫿]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -564,4 +564,4 @@ async function run(sid, P, model) {
     fix = { 1: { title: got || "", errors: v.errors } };
   }
 }
-export { firstReply as _firstReply, openingState as _openingState, promptsFrom as _promptsFrom, run as _runForTest };   // 测试用
+export { firstReply as _firstReply, openingState as _openingState, run as _runForTest };   // 测试用

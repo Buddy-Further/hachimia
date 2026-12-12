@@ -15,7 +15,7 @@ test("应用侧：前台才受理；过分享同一道 guard；验的和装的�
   const at = (s) => { const i = block.indexOf(s); assert.ok(i >= 0, s); return i; };
   assert.ok(at("if (!foreground())") < at("Apk.stage("), "后台直接拒，不拷不问");
   assert.ok(at("Share.guard(ctx, f)") < at("Apk.stage("));
-  assert.ok(at("Apk.archiveInfo(ctx, staged)") < at("confirm(text, caller(pid)"));
+  assert.ok(at("Apk.archiveInfo(ctx, staged)") < at("confirm(text, caller(peerPid)"));
   assert.ok(at("ctx.getPackageName().equals(pi.packageName)") < at("confirm(text"));
   assert.ok(at("confirm(text") < at('Apk.install(ctx, staged, "file")'), "确认在安装之前");
   assert.match(block, /endsWith\("\.apk"\)/);
@@ -26,7 +26,7 @@ test("应用侧：前台才受理；过分享同一道 guard；验的和装的�
 });
 
 test("确认框按来路换成「安装应用」的标题和说明，不说成以 Shizuku 身份跑命令（11-09 真机看到的）", () => {
-  assert.match(PRIV, /!trustable && key\.startsWith\("apk:"\) \? "apk"/);
+  assert.match(PRIV, /key\.startsWith\("apk:"\) \? "apk"/);
   const ma = rd("android/java/ha/chi/mia/MainActivity.java");
   assert.match(ma, /"apk"\.equals\(i\.getStringExtra\("kind"\)\)\);/);
   assert.match(ma, /apk \? Tr\.t\("安装这个应用？"\)/);

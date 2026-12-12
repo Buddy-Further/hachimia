@@ -83,10 +83,6 @@ public final class ParagraphTextView extends TextView {
         return ++bindGen;
     }
 
-    public long currentBindGen() {
-        return bindGen;
-    }
-
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
         NativeTheme prev = boundTheme;
@@ -201,15 +197,6 @@ public final class ParagraphTextView extends TextView {
         List<InlineSpan> nextLinks = links == null ? List.of() : links;
         if (!this.linkSpans.equals(nextLinks)) {
             this.linkSpans = nextLinks;
-            geometryDirty = true;
-            maybeRebuildGeometry(true);
-        }
-    }
-
-    public void setCodeRanges(int[] ranges) {
-        int[] next = ranges == null ? EMPTY_RANGES : ranges;
-        if (!Arrays.equals(this.codeRanges, next)) {
-            this.codeRanges = next;
             geometryDirty = true;
             maybeRebuildGeometry(true);
         }

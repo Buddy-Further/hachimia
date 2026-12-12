@@ -181,7 +181,7 @@ final class NativeWorkspaceSessionOps {
                             undoToken = MiniJson.str(MiniJson.asObj(MiniJson.parse(r.rawBody())), "undo", "");
                         } catch (Exception ignored) { /* 无 undo 字段时仅刷新列表 */ }
                         boolean sameSession = sessionId.equals(chatView.controller().store().getState().sessionId());
-                        if (sameSession) chatView.controller().reloadCurrent(false);
+                        if (sameSession) chatView.controller().reloadCurrent();
                         if (sameSession && !undoToken.isEmpty()) showUndoBanner(sessionId, undoToken);
                         else toast(NativeTheme.t("已删除"));
                     } else toast(NativeTheme.f("删除失败：{0}", r.message()));
@@ -253,7 +253,7 @@ final class NativeWorkspaceSessionOps {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     if (ur.ok()) {
                         if (sessionId.equals(chatView.controller().store().getState().sessionId())) {
-                            chatView.controller().reloadCurrent(false);
+                            chatView.controller().reloadCurrent();
                         }
                         toast(NativeTheme.t("已恢复"));
                     } else {

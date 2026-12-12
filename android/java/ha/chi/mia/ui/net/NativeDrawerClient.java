@@ -92,11 +92,6 @@ public final class NativeDrawerClient {
         return new OpResult(res.ok(), res.ok() ? "" : res.error());
     }
 
-    public static OpResult trashSessionsBatch(Context ctx, List<String> ids) {
-        BatchTrashResult r = trashSessionsBatchDetailed(ctx, ids);
-        return new OpResult(r.ok(), r.ok() ? "" : r.error());
-    }
-
     public static BatchTrashResult trashSessionsBatchDetailed(Context ctx, List<String> ids) {
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/sessions/trash", Map.of("ids", ids == null ? List.of() : ids), 12000);

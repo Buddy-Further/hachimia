@@ -84,13 +84,6 @@ public final class NativeSessionMetaSync {
     ComposerModels.SessionModelInfo modelInfo() { return modelInfo; }
     ComposerModels.QuotaBrief quotaBrief() { return quotaBrief; }
 
-    void setLastModel(String model) {
-        String next = model == null ? "" : model;
-        if (next.equals(lastModel)) return;
-        lastModel = next;
-        reparseQuotaForCurrentModel();
-    }
-
     void setServerModel(String model, String provider) {
         String nextM = model == null ? "" : model.trim();
         String nextP = provider == null ? "" : provider.trim();

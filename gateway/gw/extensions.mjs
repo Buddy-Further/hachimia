@@ -718,10 +718,6 @@ export async function routeExtensions(req, res, u, p) {
         if (r.ok) log(`插件 ${op[1]} ${body.id}`);
         return sendJson(res, 200, r);
       }
-      if (req.method === "GET" && p === "/api/ext/marketplaces") return sendJson(res, 200, { items: [], supported: false });
-      if (req.method === "POST" && (p === "/api/ext/marketplaces/add" || p === "/api/ext/marketplaces/remove")) {
-        return sendJson(res, 200, { ok: false, message: tz("当前引擎 (Antigravity CLI) 暂不支持插件市场管理") });
-      }
       if (req.method === "GET" && p === "/api/ext/mcp") return sendJson(res, 200, { items: await listMcp() });
       if (req.method === "GET" && p === "/api/ext/mcp/get") return sendJson(res, 200, await getMcp({ name: u.searchParams.get("name") }));
       if (req.method === "POST" && p === "/api/ext/mcp/edit") return sendJson(res, 200, await editMcp(body));

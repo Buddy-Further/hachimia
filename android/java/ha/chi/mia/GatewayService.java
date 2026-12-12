@@ -296,8 +296,6 @@ public class GatewayService extends Service {
     /** 有一轮在跑（标记文件由网关在一轮开始 / 全部结束时增删；网关被杀时会留下，正好算「跑到一半」） */
     private boolean busy() { return new File(env.home, ".run-active").exists(); }
 
-    private void shutdown() { shutdownIfIdle(null); }
-
     /** 主线程停机入口（ACTION_STOP / 粘性重建无任务）：异步杀网关，收尾照旧在杀完之后复核。
      *  以前在 onStartCommand 里同步 killGateway（最多等 5 秒）再复核 startSeq；改成异步后不能把复核也省掉，
      *  否则用户点「停止」后立刻回到界面（新 onStartCommand 已把 stopping 复位）仍会被这次 stopSelf 杀回去。 */
@@ -515,10 +513,6 @@ public class GatewayService extends Service {
             // 受核验的网关自身 Node 运行时路径：供 guardHooks() 优先锚定 files/gw/node（而非可写 $PREFIX/bin/node）
             pb.environment().put("CCAPP_GW_NODE", gw.node().getPath());
             pb.environment().put("CCAPP_GW_LIB", gw.dir.getPath());
-            // 网关起 claude 用这份 glibc（gateway/gw/config.mjs PATHS.claudeLoader / claudeLib），起之前按钉子再核一遍（gw/gwpin.mjs）
-            pb.environment().put("CCAPP_GW_GLIBC_LIB", gw.glibc.getPath());
-            pb.environment().put("CCAPP_GW_LOADER", env.loader ? env.nlib("libldlinux.so") : gw.loader().getPath());
-            pb.environment().put("CCAPP_GW_GLIBC_PIN", gw.glibcPin());
         }
         // 篡改留痕：这次（或界面那边部署时）还原过的文件交给网关，它记日志、界面提示一次、下一轮告诉模型（gateway/gw/tamper.mjs）
         String restored = AppFiles.takeRestored();
@@ -750,7 +744,7 @@ public class GatewayService extends Service {
         Env e = env;
         long now = android.os.SystemClock.elapsedRealtime();
         long[] beat = e == null ? null : installingBeat(e.files, now);
-        return beat != null && beat[1] == 1 && installingFresh(now, beat[0]);
+        return beat != null && installingFresh(now, beat[0]);
     }
 
     /** aliveDecision 的三种结论：继续观察 / 记下失联起点 / 结束重起 */
@@ -889,9 +883,6 @@ public class GatewayService extends Service {
         } catch (Exception e) { return null; }
     }
 
-    private static boolean alivePid(int pid) {
-        try { android.system.Os.stat("/proc/" + pid); return true; } catch (Exception e) { return false; }
-    }
     /** 发 SIGTERM / SIGKILL 前核对进程启动时刻，防止 3 秒等待窗口内 PID 复用误杀无关进程（TLA P2） */
     static boolean sameStartTime(long expectedStart, long currentStart) {
         return expectedStart > 0 && currentStart == expectedStart;

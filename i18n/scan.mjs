@@ -9,7 +9,7 @@
 // 校验维度：
 //   A. 网关源码（server.mjs / gw/*.mjs）中 tz()/L() 与动态字面量键在 lang-*.js 中的覆盖、键集对齐、占位符与未译英文检测
 //      （说明：旧 Web SPA 已退役，lang-en.js 受 i18n-append-only.test.mjs 保护只追加不删键，故历史键按归档保留，强制 9 语一致）
-//   B. 原生 Java 源码（android/java/ha/chi/mia/**/*.java）中 I18n/NativeHostBridge/NativeTheme 的 t()/f() 字面量键
+//   B. 原生 Java 源码（android/java/ha/chi/mia/**/*.java）中 Tr/NativeHostBridge/NativeTheme 的 t()/f() 字面量键
 //      在 android/assets/i18n/java-*.json 中的覆盖、9 语键集强一致与占位符一致性
 import fs from "node:fs";
 import path from "node:path";
@@ -170,7 +170,7 @@ const javaUsed = new Map();
 for (const f of walkJava(JAVA_ROOT)) {
   const rel = path.relative(ROOT, f).replace(/\\/g, "/");
   const src = stripJavaComments(fs.readFileSync(f, "utf8"));
-  for (const m of src.matchAll(/\b(?:I18n|NativeHostBridge|NativeTheme)\.(?:t|f)\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]/g)) {
+  for (const m of src.matchAll(/\b(?:Tr|NativeHostBridge|NativeTheme)\.(?:t|f)\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]/g)) {
     const k = JSON.parse('"' + m[1] + '"');
     if (!javaUsed.has(k)) javaUsed.set(k, rel);
   }

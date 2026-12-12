@@ -360,11 +360,6 @@ public final class FormControlsKit {
         }
         public SettingRow headerRow() { return header; }
         public void addBodyView(View v) { if (v != null) body.addView(v); }
-        public void addSubRow(View v) {
-            if (v == null) return;
-            View d = makeDivider(getContext(), theme); body.addView(d); dividers.add(d); body.addView(v);
-        }
-        public void clearBody() { body.removeAllViews(); dividers.clear(); }
         public void applyTheme(NativeTheme t) { if (t == null) return; theme = t; header.applyTheme(t); for (View d : dividers) d.setBackgroundColor(t.divider); }
     }
 
@@ -522,7 +517,6 @@ public final class FormControlsKit {
             }
             return sb;
         }
-        public static CharSequence formatSafe(NativeTheme t, String template, String... args) { return parse(t, substituteSafe(template, args)); }
         private static void flush(List<Segment> out, StringBuilder cur, boolean b, boolean c) { if (cur.length() > 0) { out.add(new Segment(cur.toString(), b, c)); cur.setLength(0); } }
         private static int parseInt(String s, int st, int en) { int v = 0; for (int i = st; i < en; i++) { char c = s.charAt(i); if (c < '0' || c > '9') return -1; v = v * 10 + (c - '0'); } return v; }
     }

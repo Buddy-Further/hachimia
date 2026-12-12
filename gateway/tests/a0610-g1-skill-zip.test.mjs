@@ -81,14 +81,15 @@ test("路由等导入完成再回包，写文件不再用同步 API", () => {
   assert.ok(!/fs\.writeFileSync\(out, f\.data\)/.test(src), "不能再同步写技能文件");
 });
 
-// F7（11-09）：技能包改在 worker 线程里解，结果、报错和同步的 zipRead 一致；解压期间主线程不被占住
-import { zipRead, zipReadAsync } from "../gw/sessionops.mjs";
+// F7（11-09）：技能包在 worker 线程里解，结果、报错和 zipReadCore 一致；解压期间主线程不被占住
+import { zipReadAsync } from "../gw/sessionops.mjs";
+import { zipReadCore } from "../gw/zipcore.mjs";
 import zlib from "node:zlib";
 
-test("zipReadAsync：与 zipRead 结果一致（stored + deflate），报错照样翻译", async () => {
+test("zipReadAsync：与 zipReadCore 结果一致（stored + deflate），报错照样翻译", async () => {
   const big = Buffer.alloc(300000, "abc");
   const buf = makeZip([{ name: "a/SKILL.md", data: "---\nname: a\n---\n" }, { name: "a/b.txt", data: "x" }, { name: "a/big.bin", data: big }]);
-  const a = zipRead(buf), b = await zipReadAsync(buf);
+  const a = zipReadCore(buf, 512 * 1024 * 1024, (c) => new Error(c)), b = await zipReadAsync(buf);
   assert.deepEqual(b.map((f) => f.name), a.map((f) => f.name));
   for (let i = 0; i < a.length; i++) assert.ok(Buffer.isBuffer(b[i].data) && b[i].data.equals(a[i].data), a[i].name);
   await assert.rejects(zipReadAsync(Buffer.from("not a zip at all, definitely not")), /zip/);

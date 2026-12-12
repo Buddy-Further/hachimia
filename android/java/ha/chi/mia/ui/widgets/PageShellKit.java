@@ -81,7 +81,6 @@ public final class PageShellKit {
             addView(content, new LayoutParams(MP, WC, Gravity.CENTER_HORIZONTAL)); applyTheme(t);
         }
         public LinearLayout content() { return content; }
-        public void setMaxContentWidthDp(int dp) { int n = Math.max(0, dp); if (maxContentWidthDp != n) { maxContentWidthDp = n; requestLayout(); } }
         public void setBottomInset(int px) { int n = Math.max(0, px); if (bottomInsetPx != n) { bottomInsetPx = n; syncPad(); } }
         public void applyTheme(NativeTheme t) { if (t == null) return; theme = t; setBackgroundColor(SkinPageMetrics.pageBgColor(t.tokens, t.dark)); syncPad(); requestLayout(); }
         private void syncPad() { if (theme != null) { int h = theme.dp(16); setPadding(h, theme.dp(SkinPageMetrics.G3_DP), h, theme.dp(SkinPageMetrics.G5_DP) + bottomInsetPx); } }

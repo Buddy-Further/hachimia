@@ -62,38 +62,6 @@ function sfntName(buf, base = 0) {
   return "";
 }
 // woff：每张表单独 zlib 压过（压缩后长度等于原长就是没压）
-function woffName(buf) {
-  const n = buf.readUInt16BE(12);
-  for (let i = 0; i < n; i++) {
-    const r = 44 + i * 20; if (r + 20 > buf.length) break;
-    if (buf.toString("latin1", r, r + 4) !== "name") continue;
-    const off = buf.readUInt32BE(r + 4), clen = buf.readUInt32BE(r + 8), olen = buf.readUInt32BE(r + 12);
-    const raw = buf.subarray(off, off + clen);
-    return parseName(clen < olen ? zlib.inflateSync(raw, { maxOutputLength: 16 << 20 }) : raw);
-  }
-  return "";
-}
-// woff2：表目录用变长整数，所有表拼在一起 brotli 压一次；name 表不做变换，解压后按顺序数过去就是
-function woff2Name(buf) {
-  const n = buf.readUInt16BE(12), csize = buf.readUInt32BE(20);
-  let p = 48, at = 0, nameAt = -1, nameLen = 0;
-  const base128 = () => { let v = 0; for (let i = 0; i < 5; i++) { const b = buf[p++]; v = v * 128 + (b & 0x7f); if (!(b & 0x80)) return v; } throw new Error("bad base128"); };
-  const TAGS_NAME = 5;   // 已知表序号 5 = 'name'
-  for (let i = 0; i < n; i++) {
-    const flags = buf[p++], tagIdx = flags & 0x3f, xf = (flags >> 6) & 3;
-    let tag = "";
-    if (tagIdx === 63) { tag = buf.toString("latin1", p, p + 4); p += 4; }
-    const orig = base128();
-    // glyf / loca 的变换号 0 表示「变过」，其余表变换号非 0 才算变过；变过的多带一个 transformLength
-    const isGL = tagIdx === 10 || tagIdx === 11;
-    const len = (isGL ? xf === 0 : xf !== 0) ? base128() : orig;
-    if (tagIdx === TAGS_NAME || tag === "name") { nameAt = at; nameLen = len; }
-    at += len;
-  }
-  if (nameAt < 0) return "";
-  const all = zlib.brotliDecompressSync(buf.subarray(p, p + csize), { maxOutputLength: 64 << 20 });
-  return parseName(all.subarray(nameAt, nameAt + nameLen));
-}
 async function woffNameAsync(buf) {
   const n = buf.readUInt16BE(12);
   for (let i = 0; i < n; i++) {
@@ -125,19 +93,11 @@ async function woff2NameAsync(buf) {
   const all = await new Promise((res, rej) => zlib.brotliDecompress(buf.subarray(p, p + csize), { maxOutputLength: 64 << 20 }, (e, b) => (e ? rej(e) : res(b))));
   return parseName(all.subarray(nameAt, nameAt + nameLen));
 }
-async function fontNameAsync(buf, fmt) {
+export async function fontNameAsync(buf, fmt) {
   try {
     if (fmt === "ttf" || fmt === "otf") return sfntName(buf);
     if (fmt === "woff") return await woffNameAsync(buf);
     if (fmt === "woff2") return await woff2NameAsync(buf);
-  } catch {}
-  return "";
-}
-export function fontName(buf, fmt) {
-  try {
-    if (fmt === "ttf" || fmt === "otf") return sfntName(buf);
-    if (fmt === "woff") return woffName(buf);
-    if (fmt === "woff2") return woff2Name(buf);
   } catch {}
   return "";
 }

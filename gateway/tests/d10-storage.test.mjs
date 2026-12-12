@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SETTINGS } from "../gw/settings-store.mjs";
 import { RUNS } from "../gw/runs.mjs";
-import { AUTO_EVERY, autoCleanCfg, autoCleanTick, cleanStorage, rmChecked, scanStorage } from "../gw/storage.mjs";
+import { AUTO_EVERY, autoCleanCfg, autoCleanTick, cleanStorage, rmCheckedAsync, scanStorage } from "../gw/storage.mjs";
 
 const DAY = 86400e3;
 const H = (...r) => path.join(CFG.home, ...r);
@@ -27,21 +27,21 @@ after(() => {
   for (const f of made) fs.rmSync(f, { force: true });
 });
 
-test("rmChecked：只删允许目录里面的；目录本身、外面的、软链指出去的目标、永不碰的都不删", () => {
+test("rmCheckedAsync：只删允许目录里面的；目录本身、外面的、软链指出去的目标、永不碰的都不删", async () => {
   const root = H(".cache", "gh");
   const inside = put(path.join(root, "a", "b.json"));
   const outside = put(H("d10-out", "keep.txt"));
   fs.symlinkSync(H("d10-out"), path.join(root, "esc"));
-  assert.equal(rmChecked(root, [root]).ok, false, "目录本身不删");
-  assert.equal(rmChecked(outside, [root]).why, "outside");
-  assert.equal(rmChecked(path.join(root, "..", "..", "d10-out", "keep.txt"), [root]).why, "outside", "../ 跳出去的按真实位置算");
-  assert.equal(rmChecked(path.join(root, "esc", "keep.txt"), [root]).why, "outside", "经软链进到外面的不删");
-  assert.equal(rmChecked(path.join(root, "esc"), [root]).ok, true, "软链本身可以删");
+  assert.equal((await rmCheckedAsync(root, [root])).ok, false, "目录本身不删");
+  assert.equal((await rmCheckedAsync(outside, [root])).why, "outside");
+  assert.equal((await rmCheckedAsync(path.join(root, "..", "..", "d10-out", "keep.txt"), [root])).why, "outside", "../ 跳出去的按真实位置算");
+  assert.equal((await rmCheckedAsync(path.join(root, "esc", "keep.txt"), [root])).why, "outside", "经软链进到外面的不删");
+  assert.equal((await rmCheckedAsync(path.join(root, "esc"), [root])).ok, true, "软链本身可以删");
   assert.ok(ex(outside), "软链指向的东西还在");
   const key = put(path.join(root, "ccapp-key-x"));
-  assert.equal(rmChecked(key, [root]).why, "protected");
-  assert.equal(rmChecked(H(".ssh"), [CFG.home]).why, "protected");
-  assert.equal(rmChecked(inside, [root]).ok, true);
+  assert.equal((await rmCheckedAsync(key, [root])).why, "protected");
+  assert.equal((await rmCheckedAsync(H(".ssh"), [CFG.home])).why, "protected");
+  assert.equal((await rmCheckedAsync(inside, [root])).ok, true);
 });
 
 test("临时文件：7 天没动的删；目录里有新文件的、有进程开着的、会话还在跑 / 排队的不删；勾选的照样过这几道", async () => {

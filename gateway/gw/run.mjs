@@ -2,14 +2,14 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
-import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck, resolveOpenAiModel } from "./providers.mjs";
+import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, providerById, providersDiskCheck, resolveOpenAiModel } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { ensureOpenAiIngress } from "./openaicompat.mjs";
 import { expandNonOAuthCompatCommand, syncAgyManagedGuards } from "./teamwork-guard.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, releaseAcpIdleGate, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { ACP_POOL } from "./acp-pool.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList, runOfSession } from "./runs.mjs";
@@ -29,7 +29,6 @@ import { imageRefs, inlineImages, inlineImagesSync, wantsInline } from "./inline
 import { prepareMediaRefs } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
-import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { tamperNote, tamperRecord, tamperRetell } from "./tamper.mjs";
 import { SPOOF_NOTE, checkSessionAsync, integrityNote, neutralizeMarkers, sealSessionAsync, sessionAnchorAsync } from "./integrity.mjs";
 import { projectRisks, projectTrusted, trustProject } from "./projtrust.mjs";
@@ -41,8 +40,6 @@ const PERM_WAIT_MS = Number(process.env.CCAPP_PERM_WAIT_MS) > 0 ? Number(process
 import { ucAfterRun, ucBeforeRun, ucKeep, ucPending, ucPutNote, ucRevert, ucSetRevertNote, ucTakeNote } from "./userconf.mjs";
 import { keepProcs, killProcs, leftoverProcs, nowTicks } from "./leftover.mjs";
 import { localAddr, witnessMac } from "./access.mjs";
-import { sealed } from "./edition.mjs";
-import { sealBlockMessage, sealMemoryCheck } from "./seal.mjs";
 
 // 必须由人回答的工具：全部放行也照问（问题、计划审批）
 // 敏感操作「这一轮已允许」的范围：读屏、点按、剪贴板这类设备操作一连串连着做，按类别记；
@@ -276,35 +273,15 @@ async function checkUcAndLeftovers(run, emit) {
   return false;
 }
 
-function prepareSealAndUc(run, cwd, P, emit) {
+function prepareUc(run, emit) {
   if (!ucHooked) { ucHooked = true; END_HOOKS.push((r) => ucAfterRun(r)); }
-  const sealNotes = [];
-  if (sealed()) {
-    let block = null;
-    try { block = sealMemoryCheck(cwd); }
-    catch (e) { log(`[封口] 记忆目录检查失败：${e.message}`); block = { found: [{ name: "(hachimia)", hits: [{ line: 0, excerpt: e.message }] }], skipped: [] }; }
-    if (block?.skipped?.length) {
-      const list = block.skipped.slice(0, 4).join(", ");
-      log(`${runTag(run)} ⚠️ [封口] 记忆文件太大已改名 .ccapp-skip：${list}`);
-      const noteText = tr(LAST_LANG, tz("记忆文件太大没扫，已改名 .ccapp-skip（去掉后缀可恢复）：{list}", { list }));
-      sealNotes.push(noteText);
-      emit({ type: "note", key: "seal-mem-skip", text: noteText });
-    }
-    if (block?.found?.length) {
-      log(`${runTag(run)} ⛔ [封口] 记忆目录校验未通过，不跑：${block.found.slice(0, 4).map((f) => f.name).join(", ")}`);
-      const msg = tr(LAST_LANG, sealBlockMessage(block));
-      emit({ type: "error", message: msg });
-      endRun(run, { failed: true, finalText: msg });
-      return { blocked: true, prep: null, notes: sealNotes };
-    }
-  }
   const drift = ucBeforeRun(run, null);
   if (drift.length) {
     emit({ type: "error", message: tr(LAST_LANG, tz("用户级配置在确认之后又被改了，这一轮没有启动：{list}。再发一条消息，在弹出的卡片里确认。", { list: drift.slice(0, 6).join(", ") })) });
     endRun(run, { failed: true });
-    return { blocked: true, prep: null, notes: sealNotes };
+    return true;
   }
-  return { blocked: false, prep: null, notes: sealNotes };
+  return false;
 }
 
 /** 日志里怎么称呼一条用户消息：诊断包承诺不含消息内容，提问只记字数，斜杠命令只记命令名（FIND-046）。
@@ -624,17 +601,9 @@ export async function startRun(item) {
     if (chk()) tamperRecord("runtime", [f]);
   }
   {
-    const gwBad = gwRuntimeBlocked();
-    if (gwBad) {
-      const msg = tr(LAST_LANG, gwBad);
-      emit({ type: "error", message: msg });
-      return endRun(run, { failed: true, finalText: msg });
-    }
     const seal = await claudeSeal(cliBin);
     if (seal.ok === false) {
-      const msg = tr(LAST_LANG, seal.pending
-        ? tz("这个版本的 Antigravity CLI 还没有官方签名清单，这一轮没有启动。正在联网补核，过一两分钟再发送；一直不行就到 设置 → 更新 里重新安装。")
-        : tz("Antigravity CLI 程序和官方签名清单对不上，可能被改过，这一轮没有启动。到 设置 → 更新 里重新安装后再试。"));
+      const msg = tr(LAST_LANG, tz("Antigravity CLI 程序和官方签名清单对不上，可能被改过，这一轮没有启动。到 设置 → 更新 里重新安装后再试。"));
       emit({ type: "error", message: msg });
       return endRun(run, { failed: true, finalText: msg });
     }
@@ -685,8 +654,7 @@ export async function startRun(item) {
   }
   if (run.aborted) { log("⏹ 查设备工具时停止"); return endRun(run, { durationMs: 0 }); }
 
-  const sealGate = prepareSealAndUc(run, cwd, P, emit);
-  if (sealGate.blocked) return;
+  if (prepareUc(run, emit)) return;
   if (!integ) integ = await checkSessionAsync(run.sessionId, sfile());
   run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
   if (run.sealBase) saveRunMark();

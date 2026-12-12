@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fontFormat, fontName } from "../gw/fonts.mjs";
+import { fontFormat, fontNameAsync } from "../gw/fonts.mjs";
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "fonts");
 const read = (f) => fs.readFileSync(path.join(WEB, f));
@@ -33,15 +33,15 @@ test("认格式：ttf / otf / woff / woff2，ttc 和别的都不收", () => {
   assert.equal(fontFormat(Buffer.alloc(4)), "");
 });
 
-test("字体名：sfnt 读中文家族名，woff / woff2 解压后读", () => {
-  assert.equal(fontName(sfnt(0x00010000, "霞鹜文楷"), "ttf"), "霞鹜文楷");
-  assert.equal(fontName(read("hei-400.woff2"), "woff2"), "CC Hei");
-  assert.equal(fontName(read("spectral-400.woff2"), "woff2"), "Spectral");
-  assert.ok(fontName(read("ccmono.woff"), "woff").length > 0);
+test("字体名：sfnt 读中文家族名，woff / woff2 解压后读", async () => {
+  assert.equal(await fontNameAsync(sfnt(0x00010000, "霞鹜文楷"), "ttf"), "霞鹜文楷");
+  assert.equal(await fontNameAsync(read("hei-400.woff2"), "woff2"), "CC Hei");
+  assert.equal(await fontNameAsync(read("spectral-400.woff2"), "woff2"), "Spectral");
+  assert.ok((await fontNameAsync(read("ccmono.woff"), "woff")).length > 0);
 });
 
-test("坏文件不抛错，字体名给空串（导入时退回文件名）", () => {
+test("坏文件不抛错，字体名给空串（导入时退回文件名）", async () => {
   const bad = Buffer.concat([Buffer.from("wOF2", "latin1"), Buffer.alloc(60, 0xff)]);
-  assert.equal(fontName(bad, "woff2"), "");
-  assert.equal(fontName(Buffer.from([0, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0]), "ttf"), "");
+  assert.equal(await fontNameAsync(bad, "woff2"), "");
+  assert.equal(await fontNameAsync(Buffer.from([0, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0]), "ttf"), "");
 });

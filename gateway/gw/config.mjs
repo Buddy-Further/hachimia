@@ -10,11 +10,6 @@ if ((process.env.NODE_TEST_CONTEXT || /\.test\.mjs$/.test(process.argv[1] || "")
 
 // 网关目录（gw/ 的上一级）：web/、bin/、TAG 等都相对它找
 export const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-/** OpenPGP 验签模块：打包时拷进 app/bin；仓库里（开发布局、测试）在 devkit/。找不到就抛错，调用方不许放行 */
-export async function loadPgp() {
-  for (const f of [path.join(HERE, "bin", "pgp.mjs"), path.join(HERE, "..", "devkit", "pgp.mjs")]) if (fs.existsSync(f)) return import(f);
-  throw new Error("pgp.mjs not found");
-}
 // ── 路径与配置 ────────────────────────────────────────────────────────
 export const CFG = {
   runtime: process.env.CCAPP_RUNTIME || path.join(HERE, "..", "runtime"),
@@ -34,18 +29,10 @@ export const PREFIX = process.env.CCAPP_PREFIX || "";
 export const PATHS = {
   loader: process.env.CCAPP_LOADER || path.join(CFG.runtime, "glibc", "lib", "ld-linux-aarch64.so.1"),
   glibcLib: process.env.CCAPP_GLIBC_LIB || path.join(CFG.runtime, "glibc", "lib"),
-  // 网关起 claude 用自己那份 glibc（files/gw/glibc，安全 4 第 2 层，GwRuntime.java；起之前 gwpin.mjs 按钉子再核）。
-  // 只给起 claude 的地方用：写进持久脚本的路径仍用上面两个，那些脚本在终端里跑、要跟着工具包走
-  claudeLoader: process.env.CCAPP_GW_LOADER || process.env.CCAPP_LOADER || path.join(CFG.runtime, "glibc", "lib", "ld-linux-aarch64.so.1"),
-  claudeLib: process.env.CCAPP_GW_GLIBC_LIB || process.env.CCAPP_GLIBC_LIB || path.join(CFG.runtime, "glibc", "lib"),
   agy: process.env.CCAPP_AGY || path.join(CFG.home, ".local", "share", "hachimia", "agy", "current", "agy"),
   // agy 与 claude 是两条独立路径，互不兜底：CCAPP_AGY 绝不能喂给 PATHS.claude，CCAPP_CLAUDE
   // 也绝不能喂给 PATHS.agy——设备上两者曾指向同一文件，导致 isAgyOnlyMode() 恒为 false（A7）。
   claude: process.env.CCAPP_CLAUDE || path.join(CFG.runtime, "claude"),
-  // hachimia：给 claude 预加载的小库，把被安卓 seccomp 拦下的调用改成返回 ENOSYS
-  // （Android 14 拦 epoll_pwait2，claude 不挂它一启动就被 SIGSYS 打死）
-  preload: process.env.CCAPP_CLAUDE_PRELOAD || "",
-  node: path.join(CFG.runtime, "node", "node"),
   nodeLib: path.join(CFG.runtime, "node", "lib"),
   web: path.join(HERE, "web"),
   toolchain: process.env.CCAPP_TOOLCHAIN || path.join(CFG.home, "..", "toolchain"),
@@ -56,8 +43,6 @@ export const PATHS = {
   projects: path.join(CFG.home, ".claude", "projects"),
 };
 
-// 给 glibc 程序 --preload 的库（冒号分隔）。经加载器时 Env.java 给的是 seccomp-enosys.so + exec-shim.so
-export const GLIBC_PRELOAD = process.env.CCAPP_GLIBC_PRELOAD || (PATHS.preload && fs.existsSync(PATHS.preload) ? PATHS.preload : "");
 /** glibc 进程的环境：摘掉 LD_PRELOAD —— 经加载器时网关环境里挂着 termux-exec（bionic 库），glibc 的 ld.so 读到直接报 invalid ELF header */
 export function glibcEnv(env = process.env) {
   const e = { ...env };

@@ -19,7 +19,6 @@ import { publish } from "./bus.mjs";
 import { isVerificationRequiredText, noteAuthTier, noteVerificationRequired } from "./login.mjs";
 import { acpAgentDone } from "./agents.mjs";
 import { nowTicks, procStart } from "./leftover.mjs";
-import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
 import { safeMode } from "./claude.mjs";
 import { judge } from "../guard/cc-guard.mjs";
 
@@ -37,9 +36,9 @@ import {
   createAcpClient, killAcpChild, poolKey, withAgySettingsLock,
 } from "./acp-client.mjs";
 import {
-  acpTextOf, acpToGuardInput, acpToolGroups, appendAgMarkSegment, captureSubagentSenders, classifyAcpTool, emitToolResult, ensureTurnSegments, extractAcpUsage,
+  acpTextOf, acpToGuardInput, acpToolGroups, appendAgMarkSegment, classifyAcpTool, emitToolResult, ensureTurnSegments, extractAcpUsage,
   isAcpAllowAlwaysOpt, isAcpCanceledToolOutput, isAcpHumanTool, isAcpRejectOpt, isAcpToolAllowed, isAcpToolDisallowed,
-  mapAcpModeToUi, mapUiModeToAcp, mergeToolOutput, pickAcpAllowOption, resolveAcpToolName,
+  mapUiModeToAcp, mergeToolOutput, pickAcpAllowOption, resolveAcpToolName,
   shouldOpenIdleBurst, translateAcpUpdate,
 } from "./acp-events.mjs";
 import {
@@ -76,10 +75,6 @@ const SUM_USAGE_KEYS = new Set([
   "outputTokens", "completionTokens", "output_tokens",
   "totalTokens", "total_tokens",
 ]);
-const SNAPSHOT_USAGE_KEYS = new Set([
-  "contextTokens", "context_tokens", "used",
-  "contextWindow", "context_window", "size",
-]);
 
 export function mergePromptUsage(prevU, nextU) {
   if (!nextU || typeof nextU !== "object") return prevU || null;
@@ -89,7 +84,6 @@ export function mergePromptUsage(prevU, nextU) {
     if (typeof v === "number" && Number.isFinite(v)) {
       const pv = typeof merged[k] === "number" && Number.isFinite(merged[k]) ? merged[k] : 0;
       if (SUM_USAGE_KEYS.has(k)) merged[k] = pv + v;
-      else if (SNAPSHOT_USAGE_KEYS.has(k)) merged[k] = v > 0 ? v : pv;
       else merged[k] = v > 0 ? v : pv;
     } else if (v !== undefined) {
       merged[k] = v;

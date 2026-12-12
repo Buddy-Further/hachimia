@@ -191,10 +191,3 @@ export function trustProject(cwd, fp) {
   if (keys.length > 500) for (const k of keys.sort((a, b) => (t[a].at || 0) - (t[b].at || 0)).slice(0, keys.length - 500)) delete t[k];
   if (!saveState(TRUST_FILE(), t)) log("[项目配置] 记不下：存储满了或没有权限");
 }
-/** 用户在应用里自己改了项目的钩子 / MCP（扩展页）：改完就认，别下一轮反过来问他自己写的东西 */
-export function retrustProject(cwd) {
-  const k = keyOf(cwd);
-  if (!trust()[k]) return;
-  const r = projectRisks(cwd);
-  if (r) trustProject(cwd, r.fp);
-}

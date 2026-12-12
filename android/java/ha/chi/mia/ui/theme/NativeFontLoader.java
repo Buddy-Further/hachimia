@@ -42,27 +42,19 @@ public final class NativeFontLoader {
 
     private static final Object LOCK = new Object();
     private static volatile Typeface cachedBody, cachedBodyBold, cachedSystemBold, cachedSerif, cachedSerifBold, cachedMono;
-    private static volatile boolean useSystemUiFont, bundledSansLoaded, bundledSerifLoaded, bundledMonoLoaded;
+    private static volatile boolean useSystemUiFont;
     private static volatile String activeUiFontId = "", activeReadFontId = "";
 
     private NativeFontLoader() {}
 
-    public static void setUseSystemUiFont(boolean system) {
-        useSystemUiFont = system;
-        if (system) activeUiFontId = "";
-    }
     public static void setFontSlots(String uifont, String readfont) {
         useSystemUiFont = ThemePrefs.useSystemUiFont(uifont);
         activeUiFontId = UserFontStore.userFontId(uifont);
         activeReadFontId = UserFontStore.userFontId(readfont);
     }
-    public static boolean isUsingSystemUiFont() { return useSystemUiFont; }
     public static String activeFontTag() {
         return (useSystemUiFont ? "sys" : activeUiFontId) + "/" + activeReadFontId + "#" + UserFontStore.generation();
     }
-    public static boolean isBundledSansLoaded() { return bundledSansLoaded; }
-    public static boolean isBundledSerifLoaded() { return bundledSerifLoaded; }
-    public static boolean isBundledMonoLoaded() { return bundledMonoLoaded; }
 
     public static float bodySpForFs(String fs) {
         if (fs == null) return 14.5f;
@@ -96,8 +88,7 @@ public final class NativeFontLoader {
         synchronized (LOCK) {
             if (cachedBody != null) return cachedBody;
             Typeface loaded = loadBundledChain(ctx, false);
-            if (loaded != null) bundledSansLoaded = true;
-            else loaded = probeFirstFont(BODY_FONT_PATHS);
+            if (loaded == null) loaded = probeFirstFont(BODY_FONT_PATHS);
             if (loaded == null) loaded = Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
             cachedBody = loaded;
             return loaded;
@@ -110,8 +101,7 @@ public final class NativeFontLoader {
         synchronized (LOCK) {
             if (cachedSerif != null) return cachedSerif;
             Typeface loaded = loadBundledChain(ctx, true);
-            if (loaded != null) bundledSerifLoaded = true;
-            else loaded = probeFirstFont(SERIF_FONT_PATHS);
+            if (loaded == null) loaded = probeFirstFont(SERIF_FONT_PATHS);
             if (loaded == null) loaded = Typeface.SERIF != null ? Typeface.SERIF : Typeface.DEFAULT;
             cachedSerif = loaded;
             return loaded;
@@ -164,8 +154,7 @@ public final class NativeFontLoader {
         synchronized (LOCK) {
             if (cachedMono != null) return cachedMono;
             Typeface loaded = loadBundledMono(ctx);
-            if (loaded != null) bundledMonoLoaded = true;
-            else loaded = probeFirstFont(MONO_FONT_PATHS);
+            if (loaded == null) loaded = probeFirstFont(MONO_FONT_PATHS);
             if (loaded == null) loaded = Typeface.MONOSPACE != null ? Typeface.MONOSPACE : Typeface.DEFAULT;
             cachedMono = loaded;
             return loaded;

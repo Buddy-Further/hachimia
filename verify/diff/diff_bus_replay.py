@@ -4,9 +4,9 @@ import os
 import subprocess
 from collections import defaultdict
 
-ROOT = "/data/user/0/ha.chi.mia/files/home/workspace/hachimia"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DIFF_DIR = os.path.join(ROOT, "verify", "diff")
-SCRATCH = "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/diff"
+SCRATCH = os.environ.get("VERIFY_SCRATCH") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "hachimia-verify", "diff")
 DATA_DIR = os.path.join(SCRATCH, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 

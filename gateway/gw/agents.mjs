@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { CFG, log } from "./config.mjs";
+import { CFG } from "./config.mjs";
 import { forEachLine } from "./bigfile.mjs";
 
 // ── 子代理联络簿：状态外置 ───────────────────────────────────────────

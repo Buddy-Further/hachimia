@@ -16,35 +16,32 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * 网关自己的运行库（安全 4 第 2 层）：网关的 node 和它加载的库、网关起 claude 用的 glibc，单独放一份在 files/gw，
+ * 网关自己的运行库（安全 4 第 2 层）：网关的 node 和它加载的库，单独放一份在 files/gw，
  * 起网关前逐个按安装包钉住的 sha256 核（assets/gwpin.json，build.sh 从钉住那版工具包的基础模块包算出来，见 devkit.mjs gwpin）。
  *
- * 为什么另放一份：$PREFIX 里的 node、libssl、libicu、glibc 和会话里跑的命令同一个 uid，换掉它们网关 / claude 就跑别人的代码；
+ * 为什么另放一份：$PREFIX 里的 node、libssl、libicu 和会话里跑的命令同一个 uid，换掉它们网关就跑别人的代码；
  * 而且用户 pkg upgrade 会合法地换掉这些库，按哈希核 $PREFIX 就会把正常升级当成篡改。files/gw 不归 pkg、工具包更新也不动（在 usr 外面），
  * 只有这里按钉子写进来。
  *
  * 对不上的先从 $PREFIX 里对得上的那份拷（刚装好的工具包、没升级过的库）；$PREFIX 里也对不上（升级过、被改过）就联网取钉住那版的基础模块包，
  * 一路按 devkit-pin.json → modules.json → 包的 sha256 核下来，解出要的几个文件。都不成：发行版不起网关（GatewayService），开发版退回用 $PREFIX 的。
- * 目录里多出来的文件一律删掉（别让人往网关的库目录里塞一个同名库）。
+ * 目录里多出来的文件（含旧版留下的 glibc/ 目录）一律删掉（别让人往网关的库目录里塞一个同名库）。
  *
- * 剩下的边界（SECURITY.md）：核完到 node / ld.so 真正映射进来之间有几毫秒的窗口；网关跑着时 files/gw/glibc 被换，
- * 网关起 claude 前会再核（gateway/gw/gwpin.mjs），对不上那一轮不起、网关退出让这里重新核。
+ * 剩下的边界（SECURITY.md）：核完到 node 真正映射进来之间有几毫秒的窗口。
  */
 final class GwRuntime {
     private static final String TAG = "hachimia.gw";
 
-    final File dir, glibc;
+    final File dir;
     private final Env env;
     private final Context ctx;
 
     GwRuntime(Context c, Env env) {
         this.ctx = c; this.env = env;
         dir = new File(env.files, "gw");
-        glibc = new File(dir, "glibc");
     }
 
     File node() { return new File(dir, "node"); }
-    File loader() { return new File(glibc, "ld-linux-aarch64.so.1"); }
 
     /** 安装包钉的那份（assets/gwpin.json）；没有返回 null */
     static JSONObject pin(Context c) {
@@ -59,17 +56,6 @@ final class GwRuntime {
         return s == null || !java.util.regex.Pattern.compile("(?m)^let SEALED = false;").matcher(s).find();   // 认不出按发行版，宁严勿松
     }
 
-    /** glibc 那组的钉子（文件名 → sha256），交给网关在起 claude 前再核 */
-    String glibcPin() {
-        JSONObject p = pin(ctx);
-        JSONObject g = p == null ? null : p.optJSONObject("glibc");
-        if (g == null) return "";
-        JSONObject o = new JSONObject();
-        try { for (java.util.Iterator<String> it = g.keys(); it.hasNext(); ) { String k = it.next(); o.put(k, g.getJSONObject(k).getString("sha256")); } }
-        catch (Exception e) { return ""; }
-        return o.toString();
-    }
-
     /** 进度（通知栏、启动页上的那行字）；可为 null。bytes：下载的字节进度 */
     interface Say { void say(String s); default void bytes(long done, long total) {} }
 
@@ -81,25 +67,21 @@ final class GwRuntime {
         JSONObject p = pin(ctx);
         if (p == null) return Tr.t("安装包里没有网关运行库的清单（gwpin.json）");
         if (!ctx.getPackageName().equals(p.optString("target"))) return Tr.f("网关运行库的清单是给 {0} 的", p.optString("target"));
-        JSONObject gw = p.optJSONObject("gw"), gl = p.optJSONObject("glibc");
-        if (gw == null || gl == null || !gw.has("node")) return Tr.t("网关运行库的清单坏了");
-        dir.mkdirs(); glibc.mkdirs();
+        JSONObject gw = p.optJSONObject("gw");
+        if (gw == null || !gw.has("node")) return Tr.t("网关运行库的清单坏了");
+        dir.mkdirs();
         java.util.List<String[]> missing = new java.util.ArrayList<>();   // {目标路径, 源相对路径, sha256}
         try {
-            prune(dir, gw, true);
-            prune(glibc, gl, false);
-            for (Object[] grp : new Object[][] { { dir, gw }, { glibc, gl } }) {
-                File d = (File) grp[0]; JSONObject g = (JSONObject) grp[1];
-                for (java.util.Iterator<String> it = g.keys(); it.hasNext(); ) {
-                    String name = it.next();
-                    JSONObject e = g.getJSONObject(name);
-                    File dst = new File(d, name);
-                    String want = e.getString("sha256"), src = e.getString("src");
-                    if (want.equals(shaCached(dst))) continue;
-                    File from = new File(env.usr, src);
-                    if (want.equals(shaCached(from))) { put(from, dst, want, null); continue; }
-                    missing.add(new String[] { dst.getPath(), src, want });
-                }
+            prune(dir, gw);
+            for (java.util.Iterator<String> it = gw.keys(); it.hasNext(); ) {
+                String name = it.next();
+                JSONObject e = gw.getJSONObject(name);
+                File dst = new File(dir, name);
+                String want = e.getString("sha256"), src = e.getString("src");
+                if (want.equals(shaCached(dst))) continue;
+                File from = new File(env.usr, src);
+                if (want.equals(shaCached(from))) { put(from, dst, want, null); continue; }
+                missing.add(new String[] { dst.getPath(), src, want });
             }
         } catch (Exception e) {
             Log.w(TAG, "整理 files/gw 失败", e);
@@ -117,13 +99,12 @@ final class GwRuntime {
         }
     }
 
-    /** 删掉目录里钉子以外的东西（top：网关目录，glibc 子目录留着） */
-    private static void prune(File d, JSONObject keep, boolean top) {
+    /** 删掉目录里钉子以外的东西（含旧版本遗留的 glibc/ 子目录） */
+    private static void prune(File d, JSONObject keep) {
         File[] fs = d.listFiles();
         if (fs == null) return;
         for (File f : fs) {
             String n = f.getName();
-            if (top && n.equals("glibc") && f.isDirectory() && !isLink(f)) continue;
             if (keep.has(n) && f.isFile() && !isLink(f)) continue;
             Installer.deleteTree(f);
         }

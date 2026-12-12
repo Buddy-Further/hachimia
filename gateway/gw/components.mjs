@@ -654,7 +654,6 @@ async function compMoveIn(stageUsr, rel = "", moved = [], skipped = [], orphans 
 // 装进 $PREFIX 就是一堆断链（真机上 86 个），界面和对账都当异常。只碰 share/doc/ 下的软链，普通文件不碰。
 // glibc 底座的包在 glibc/share/doc/，同样算（devkit-2026.10.28 的 glibc 2.44 不再带 LICENSES，
 // 2026-11-16 真机验证时 gpu-driver-glibc / speech 装完被这批断链判成「共享文件被删」）。
-const DOC_PREFIX = "share/doc/";
 /** 这条相对路径是不是「share/doc/ 或 glibc/share/doc/ 下、目标已经断了的软链」 */
 function docLinkDangling(rel) {
   if (typeof rel !== "string" || !/^(?:glibc\/)?share\/doc\//.test(rel)) return false;

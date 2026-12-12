@@ -47,8 +47,6 @@ public final class TopbarReorderWidget extends LinearLayout {
         rebuild(); applyTheme(theme);
     }
 
-    public TopbarConfig getConfig() { return config; }
-
     public void setConfig(TopbarConfig next) {
         TopbarConfig resolved = next == null ? TopbarConfig.DEFAULT : next;
         if (resolved.equals(config) && !rows.isEmpty()) return;

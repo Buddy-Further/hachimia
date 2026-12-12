@@ -23,22 +23,17 @@ final class ComposerShadowDrawable extends Drawable {
     private int shadowColor;
     private float shadowDxPx;
     private float shadowDyPx;
-    private int softHaloColor;
-    private float softHaloPx;
     private boolean configured;
 
-    private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF boxRect = new RectF();
     private final RectF shadowRect = new RectF();
     private final RectF strokeRect = new RectF();
-    private final RectF haloRect = new RectF();
     private int contentPadL, contentPadT, contentPadR, contentPadB;
 
     ComposerShadowDrawable() {
-        haloPaint.setStyle(Paint.Style.STROKE);
         shadowPaint.setStyle(Paint.Style.FILL);
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
@@ -89,14 +84,6 @@ final class ComposerShadowDrawable extends Drawable {
         if (this.focused == focused) return;
         this.focused = focused;
         syncPaints();
-        invalidateSelf();
-    }
-
-    void setSoftHalo(int haloColor, float haloSpreadPx) {
-        float spread = Math.max(0f, haloSpreadPx);
-        if (this.softHaloColor == haloColor && Float.compare(this.softHaloPx, spread) == 0) return;
-        this.softHaloColor = haloColor;
-        this.softHaloPx = spread;
         invalidateSelf();
     }
 
@@ -179,14 +166,6 @@ final class ComposerShadowDrawable extends Drawable {
             shadowRect.set(l + shadowDxPx, t + shadowDyPx, r + shadowDxPx, b + shadowDyPx);
             if (cr > 0f) canvas.drawRoundRect(shadowRect, cr, cr, shadowPaint);
             else canvas.drawRect(shadowRect, shadowPaint);
-        } else if (softHaloPx > 0f && ((softHaloColor >>> 24) != 0)) {
-            int baseA = (softHaloColor >>> 24) & 0xFF;
-            haloPaint.setColor((softHaloColor & 0x00FFFFFF) | (Math.max(6, baseA / 2) << 24));
-            haloPaint.setStrokeWidth(softHaloPx);
-            float halfH = softHaloPx * 0.5f;
-            haloRect.set(l - halfH, t - halfH, r + halfH, b + halfH);
-            if (cr > 0f) canvas.drawRoundRect(haloRect, cr + halfH, cr + halfH, haloPaint);
-            else canvas.drawRect(haloRect, haloPaint);
         }
 
         boxRect.set(l, t, r, b);

@@ -106,10 +106,9 @@ public final class WorkspaceEditorPane extends LinearLayout {
     public EditText editText() { return editText; }
     public String getText() { Editable e = editText.getText(); return e == null ? "" : e.toString(); }
     public String currentPath() { return currentPath; } public String encodingLabel() { return encodingLabel; }
-    public long currentMtime() { return baseMtime; } public long currentFileSize() { return fileSize; }
+    public long currentFileSize() { return fileSize; }
     public boolean isDirty() { return dirty; } public boolean isSaving() { return saving; } public boolean isReadOnly() { return readOnly; } public boolean isWrap() { return wrap; }
     public void toggleWrap() { setWrap(!wrap); }
-    public void setGitHunks(List<ViewerModels.GitHunkMark> marks) { gutter.setHunks(marks == null ? List.of() : marks); }
     public void discardDraft() { if (!currentPath.isEmpty()) clearDraftAsync(currentPath); pendingDraft = null; draftRow.setVisibility(GONE); }
     public void discardChanges() { dirty = false; main.removeCallbacks(draftSaveTask); pendingDraft = null; draftRow.setVisibility(GONE); if (!currentPath.isEmpty()) clearDraftAsync(currentPath); notifyStateChanged(); }
     public void clearDocument() {

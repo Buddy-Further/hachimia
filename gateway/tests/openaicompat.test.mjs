@@ -1122,8 +1122,6 @@ rl.on("line", (line) => {
     assert.equal(await waitFor(() => hasProviderAcpIdleBurst("openai"), 3000), true, "idleBurst 期间应命中 hasProviderAcpIdleBurst");
     const busyUpsert = upsertProvider("openai", { defaultModel: "gpt-4.1" });
     assert.equal(busyUpsert.status, 409);
-    const busyDel = await callGw(routeProviders, "POST", "/api/providers/delete", { id: "openai" });
-    assert.equal(busyDel.status, 409);
 
     // 等待 idleBurst 自动防抖落盘结束（~1.5s）
     assert.equal(await waitFor(() => busEvents.some((e) => e.type === "run_end"), 5000), true, "idleBurst 应正常结束并推 run_end");
@@ -1141,12 +1139,9 @@ rl.on("line", (line) => {
     assert.equal(idleAsst?.message?.content?.[0]?.text, "idle-burst-msg");
     assert.equal(idleAsst?.message?.usage?.context_window, undefined, ".jsonl 不得写入 agy 1M context_window");
 
-    // idleBurst 结算后，改模型与删除配置均放行成功
+    // idleBurst 结算后，改模型放行成功
     const okUpsert = upsertProvider("openai", { defaultModel: "gpt-4.1" });
     assert.equal(okUpsert.ok, true);
-    const okDel = await callGw(routeProviders, "POST", "/api/providers/delete", { id: "openai" });
-    assert.equal(okDel.status, 200);
-    assert.equal(okDel.json.ok, true);
   } finally {
     offPub();
     closeAcpSession(sid, { immediate: true });

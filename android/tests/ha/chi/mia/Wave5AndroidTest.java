@@ -271,7 +271,7 @@ public class Wave5AndroidTest {
         check("computeEdgeInsets API27 不叠加 DisplayCutout",
             java.util.Arrays.equals(api27NoCut, new int[] { 0, 48, 0, 40, 0 }));
 
-        // ── Share：系统 WebView 版本格式化 + freeze-log.json 组装与脱敏 ──
+        // ── Share：系统 WebView 版本格式化 ──
         check("Share.formatWebViewLine 完整包名/版本名/版本号",
             "WebView com.google.android.webview 134.0.6998.135 (699813533)".equals(
                 Share.formatWebViewLine("com.google.android.webview", "134.0.6998.135", 699813533L, null)));
@@ -283,50 +283,9 @@ public class Wave5AndroidTest {
         check("Share.formatWebViewLine 全空回退未知",
             "WebView （未知）".equals(Share.formatWebViewLine(null, null, -1L, null)));
 
-        eql("Share.countJsonArrayItems 空数组", Share.countJsonArrayItems("[]"), 0);
-        eql("Share.countJsonArrayItems 单元素", Share.countJsonArrayItems("[{\"why\":\"auto\"}]"), 1);
-        eql("Share.countJsonArrayItems 含字符串方括号与转义引号",
-            Share.countJsonArrayItems("[{\"a\":\"[1,2]\"},{\"b\":\"\\\"x\\\"\"}]"), 2);
-        eql("Share.countJsonArrayItems 拒绝嵌套括号不匹配", Share.countJsonArrayItems("[{]}]"), -1);
-        eql("Share.countJsonArrayItems 拒绝尾逗号", Share.countJsonArrayItems("[{},]"), -1);
-        eql("Share.countJsonArrayItems 拒绝对象", Share.countJsonArrayItems("{\"a\":1}"), -1);
-        eql("Share.countJsonArrayItems 拒绝尾部垃圾", Share.countJsonArrayItems("[] tail"), -1);
-
-        Path fzTmp = Files.createTempDirectory("wave5-fz");
-        File missingFz = new File(fzTmp.toFile(), "missing.json");
-        String emptyJson = Share.buildFreezeLogJson(missingFz, "com.google.android.webview", "134.0.6998.135", 699813533L, null);
-        check("Share.buildFreezeLogJson 缺失文件输出 count=0 与 webview",
-            emptyJson.contains("\"package\": \"com.google.android.webview\"")
-                && emptyJson.contains("\"versionName\": \"134.0.6998.135\"")
-                && emptyJson.contains("\"count\": 0")
-                && emptyJson.contains("\"entries\": []"));
-
-        File validFz = new File(fzTmp.toFile(), "ccapp-freeze-log.json");
-        Files.write(validFz.toPath(),
-            "[{\"at\":\"2026-12-04T06:00:00.000Z\",\"why\":\"manual\",\"touch\":[\"10 sk-secret123456 user@example.com\"]}]"
-                .getBytes(StandardCharsets.UTF_8));
-        String scrubbedJson = Share.buildFreezeLogJson(validFz, "com.google.android.webview", "134.0.6998.135", 699813533L, null);
-        check("Share.buildFreezeLogJson 保留 count=1 并二次脱敏密钥与邮箱",
-            scrubbedJson.contains("\"count\": 1")
-                && scrubbedJson.contains("\"why\":\"manual\"")
-                && !scrubbedJson.contains("sk-secret123456")
-                && !scrubbedJson.contains("user@example.com")
-                && scrubbedJson.contains("«已抹去»")
-                && scrubbedJson.contains("«邮箱»"));
-
-        File badFz = new File(fzTmp.toFile(), "bad.json");
-        Files.write(badFz.toPath(), "{not-an-array".getBytes(StandardCharsets.UTF_8));
-        String badJson = Share.buildFreezeLogJson(badFz, null, null, -1L, "unavailable");
-        check("Share.buildFreezeLogJson 损坏文件降级为空数组并标记 invalid_json",
-            badJson.contains("\"count\": 0")
-                && badJson.contains("\"note\": \"invalid_json\"")
-                && badJson.contains("\"entries\": []")
-                && badJson.contains("\"error\": \"unavailable\""));
-        validFz.delete(); badFz.delete(); fzTmp.toFile().delete();
-
         String shareSrc = readSrc("android/java/ha/chi/mia/Share.java");
-        check("Share.bundleLogs 打包 freeze-log.json 并采集 getCurrentWebViewPackage",
-            shareSrc.contains("put(z, \"freeze-log.json\"") && shareSrc.contains("WebView.getCurrentWebViewPackage()"));
+        check("Share.bundleLogs 采集 getCurrentWebViewPackage",
+            shareSrc.contains("WebView.getCurrentWebViewPackage()"));
 
         if (fail > 0) {
             System.out.println(fail + " 条失败");

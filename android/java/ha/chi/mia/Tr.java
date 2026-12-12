@@ -102,10 +102,6 @@ final class Tr {
         return false;
     }
 
-    private static String system() {
-        return systemFor(Locale.getDefault());
-    }
-
     private static String systemFor(Locale l) {
         String tag = l.toLanguageTag().toLowerCase(Locale.ROOT);
         // zh-Hant-TW 这种带文字的写法，以及只给了地区（zh-TW）的，都要配到繁体

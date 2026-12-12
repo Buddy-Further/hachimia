@@ -50,7 +50,7 @@ test("P1 cc-seal.mjs 部署态锚定随包 sibling home：改 HOME 伪造镜像�
   fs.mkdirSync(path.join(appDir, "gw"), { recursive: true });
   // 拷贝最小部署视图并启用 sealed (EDITION=release)
   fs.copyFileSync(path.join(ROOT, "gateway/guard/cc-seal.mjs"), path.join(appDir, "guard/cc-seal.mjs"));
-  for (const f of ["config.mjs", "edition.mjs", "seal.mjs", "claudeseal.mjs", "saferead.mjs", "statefile.mjs", "tamper.mjs", "projtrust.mjs", "userconf.mjs", "pathguard.mjs"]) {
+  for (const f of ["config.mjs", "edition.mjs", "claudeseal.mjs", "saferead.mjs", "statefile.mjs", "tamper.mjs", "projtrust.mjs", "userconf.mjs", "pathguard.mjs"]) {
     const src = path.join(ROOT, "gateway/gw", f);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(appDir, "gw", f));
   }

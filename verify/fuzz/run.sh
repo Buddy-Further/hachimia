@@ -6,14 +6,7 @@ set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$DIR/../.." && pwd)
-DEFAULT_SCRATCH="/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/fuzz"
-if [ -n "${FUZZ_SCRATCH:-}" ]; then
-  SCRATCH="$FUZZ_SCRATCH"
-elif [ -d "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a" ]; then
-  SCRATCH="$DEFAULT_SCRATCH"
-else
-  SCRATCH="${HOME}/.cache/hachimia-fuzz"
-fi
+SCRATCH="${FUZZ_SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/hachimia-verify/fuzz}"
 
 C_RUNS="${FUZZ_C_RUNS:-250000}"
 JAVA_ITERS="${FUZZ_JAVA_ITERS:-60000}"

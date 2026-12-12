@@ -94,8 +94,6 @@ test("D-09 网关报错文案不指 cccodroid / Claude Code", () => {
   assert.doesNotMatch(read("gateway/gw/reconcile.mjs"), /找不到 Claude Code 程序/);
   assert.doesNotMatch(read("gateway/gw/reconcile.mjs"), /重装 Claude Code/);
   assert.match(read("gateway/gw/reconcile.mjs"), /找不到 Antigravity CLI/);
-  assert.doesNotMatch(read("gateway/gw/gwpin.mjs"), /这一轮没有启动 Claude Code/);
-  assert.match(read("gateway/gw/gwpin.mjs"), /这一轮没有启动 Antigravity CLI/);
   assert.doesNotMatch(read("gateway/gw/autotitle.mjs"), /Claude Code 的用户级配置/);
   assert.match(read("gateway/gw/autotitle.mjs"), /Antigravity CLI 的用户级配置/);
 });

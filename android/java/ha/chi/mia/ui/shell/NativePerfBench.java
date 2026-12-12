@@ -55,10 +55,6 @@ final class NativePerfBench {
 
     private NativePerfBench() {}
 
-    static void runBenchmark(Activity act, NativeTheme initTheme) {
-        runPreset(act, initTheme, PRESET_STANDARD, System.currentTimeMillis() & 0x7FFFFFFFL);
-    }
-
     static void runPreset(Activity act, NativeTheme initTheme, String preset, long seed) {
         List<String> stages = stagesForPreset(preset);
         runStages(act, initTheme, presetLabel(preset), stages, seed);

@@ -84,14 +84,6 @@ public final class ShellLayoutHelper {
         return containerW > 0 ? Math.min(containerW, desired) : desired;
     }
 
-    public static int dockedDrawerWidthPx(int containerW, int minDrawerPx, int minChatPx, int maxDrawerPx, int wantedPx) {
-        int floor = Math.max(0, minDrawerPx);
-        int maxAllowed = containerW > 0
-            ? Math.min(maxDrawerPx, Math.max(floor, containerW - Math.max(0, minChatPx)))
-            : maxDrawerPx;
-        return Math.max(floor, Math.min(maxAllowed, wantedPx));
-    }
-
     public static int horizontalReadingPadPx(int widthPx, int colCapPx, int basePadPx) {
         int safeBase = Math.max(0, basePadPx);
         if (widthPx <= 0 || colCapPx <= 0 || widthPx <= colCapPx) return safeBase;
@@ -169,13 +161,6 @@ public final class ShellLayoutHelper {
         float hDp = dm.heightPixels / d;
         if (hDp < 500f && wDp > hDp && wDp >= 720f) return ThemePrefs.MIN_DRAWER_W_DP;
         return ThemePrefs.DEFAULT_DRAWER_W_DP;
-    }
-
-    static int clampDrawerDp(int totalPx, float density, int minChatDp, int candidateDp) {
-        int totalDp = Math.round(totalPx / Math.max(1f, density));
-        int containerMaxDp = Math.max(ThemePrefs.MIN_DRAWER_W_DP, totalDp - minChatDp);
-        int maxAllowed = Math.min(ThemePrefs.MAX_DRAWER_W_DP, containerMaxDp);
-        return Math.max(ThemePrefs.MIN_DRAWER_W_DP, Math.min(maxAllowed, candidateDp));
     }
 
     static boolean samePlacement(WorkspaceGeometry.Plan a, WorkspaceGeometry.Plan b) {

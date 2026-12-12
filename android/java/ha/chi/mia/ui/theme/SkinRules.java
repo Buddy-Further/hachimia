@@ -72,13 +72,11 @@ public final class SkinRules {
     public float codeBlockCornerDp() { return isSoftTonal() ? 12f : 10f; }
     public float codeBlockStrokeDp() { return 0.5f; }
     public float toolCardCornerDp() { return isSoftTonal() ? 16f : 10f; }
-    public float completionCornerDp() { return toolCardCornerDp(); }
     public float userBubbleTailCornerDp(float baseCornerDp) {
         return isSoftTonal() ? 6f : baseCornerDp;
     }
     public float inlineCodeCornerDp() { return isSoftTonal() ? 6f : 5f; }
     public float inlineCodeBorderDp() { return 0f; }
-    public float filterChipCornerDp() { return isSoftTonal() ? 999f : 10f; }
 
     public int cardOutlineColor(ThemeTokens t, int shiseAlpha) {
         return isSoftTonal() ? ThemeTokens.withAlpha(t.borderSubtle, shiseAlpha) : t.border;
@@ -192,7 +190,6 @@ public final class SkinRules {
     }
 
     public int navDividerColor(ThemeTokens t) { return isSoftTonal() ? t.borderSubtle : t.border; }
-    public int morePopoverBgColor(ThemeTokens t) { return t.bg; }
 
     public static int mixColors(int c1, int c2, float w1) {
         float w2 = 1f - w1;

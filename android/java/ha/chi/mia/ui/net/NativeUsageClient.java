@@ -108,17 +108,6 @@ public final class NativeUsageClient {
         return parseExportFileResponse(res);
     }
 
-    public static ExportFileResult exportUsageCsv(Context ctx, String fileName, String csvText) {
-        if (fileName == null || fileName.isEmpty() || csvText == null || csvText.isEmpty()) {
-            return new ExportFileResult(false, "", "bad csv");
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("name", fileName);
-        body.put("text", csvText);
-        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/usage/csv", body, TIMEOUT_USAGE_MS);
-        return parseExportFileResponse(res);
-    }
-
     public static LoginStatusResult fetchQuota(Context ctx, boolean forceRefresh) {
         String path = forceRefresh ? "/api/login/status?refresh=quota" : "/api/login/status";
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path, forceRefresh ? TIMEOUT_QUOTA_REFRESH_MS : TIMEOUT_STD_MS);

@@ -167,35 +167,6 @@ test("已下线功能接口返回 404 且 /goal 不被本地斜杠命令拦截",
   }
 });
 
-test("sealMemoryCheck：反向分支 (!sealed()) 放行，软链子目录在封口下拦截", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "w1-sealmem-"));
-  try {
-    fs.mkdirSync(path.join(home, "ws/proj"), { recursive: true });
-    fs.writeFileSync(path.join(home, "secret.md"), "SECRET");
-    const r = runSub(home, `
-      const fs = (await import("node:fs")).default;
-      const path = (await import("node:path")).default;
-      const { _setSealed } = await import(${JSON.stringify(path.join(GW, "edition.mjs"))});
-      const { sealMemoryCheck, memoryDir } = await import(${JSON.stringify(path.join(GW, "seal.mjs"))});
-      const cwd = ${JSON.stringify(path.join(home, "ws/proj"))};
-      const mdir = memoryDir(cwd);
-      fs.mkdirSync(path.join(mdir, "sub"), { recursive: true });
-      fs.symlinkSync(${JSON.stringify(path.join(home, "secret.md"))}, path.join(mdir, "sub/leak.md"));
-      _setSealed(false);
-      const unsealed = sealMemoryCheck(cwd);
-      _setSealed(true);
-      const sealedBlock = sealMemoryCheck(cwd);
-      console.log(JSON.stringify({ unsealed, nFound: sealedBlock?.found?.length || 0 }));
-    `);
-    assert.equal(r.rc, 0, r.err);
-    const out = JSON.parse(r.out.split("\n").pop());
-    assert.equal(out.unsealed, null, "!sealed() 应返回 null");
-    assert.equal(out.nFound, 1, "封口状态下子目录里的 .md 软链必须被拦截");
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
-  }
-});
-
 test("tasksCheck & tasksOf：路径遍历防护、deleted/坏 JSON 过滤、变更去重与消失推送 null", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "w1-tasks-"));
   try {

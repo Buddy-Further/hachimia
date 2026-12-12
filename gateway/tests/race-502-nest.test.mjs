@@ -40,9 +40,8 @@ test("G-P0-3/G-P1-4 archiver.mjs: extractOne 流背压 + previewEntry single-fli
   assert.ok(src.includes("async function sanitizeTree") && src.includes("async function collectSecretExcludes"), "大目录遍历应异步分片让出事件循环");
 });
 
-test("G-P0-4 storage.mjs: rmCheckedAsync 异步安全删除目录树且保留同步 rmChecked 导出", async () => {
+test("G-P0-4 storage.mjs: rmCheckedAsync 异步安全删除目录树", async () => {
   const mod = await import("../gw/storage.mjs");
-  assert.equal(typeof mod.rmChecked, "function");
   assert.equal(typeof mod.rmCheckedAsync, "function");
   const base = path.join(CFG.workspace, "st-async-" + Date.now());
   const sub = path.join(base, "nested");

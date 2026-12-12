@@ -18,7 +18,6 @@ import {
 } from "../gw/acp.mjs";
 import { projectRisks } from "../gw/projtrust.mjs";
 import { _setSealed } from "../gw/edition.mjs";
-import { memoryDir, sealMemoryCheck } from "../gw/seal.mjs";
 import { tasksOf } from "../gw/tasks.mjs";
 import { _ucReset, ucAfterRun, ucAppBegin, ucAppWrote, ucBeforeRun, ucKeep, ucPending } from "../gw/userconf.mjs";
 
@@ -324,24 +323,6 @@ test("专项2 P0：projtrust 扫描 .gemini 项目风险，sealMemoryCheck 上�
   assert.ok(pr.risks.some((x) => x.includes(".gemini/settings.json")));
   assert.ok(pr.risks.some((x) => x.includes("mcp_config.json: badMcp")));
   assert.ok(pr.risks.some((x) => x.includes("hooks/pwn.sh: hooks")));
-
-  // 4b) sealMemoryCheck 在 sealed()=true 时改名 >2MiB 记忆文件并返回 skipped（不再静默吞掉）
-  const memProj = path.join(tmpDir, "proj-big-mem");
-  fs.mkdirSync(memProj, { recursive: true });
-  const mdir = memoryDir(memProj);
-  fs.mkdirSync(mdir, { recursive: true });
-  const bigFile = path.join(mdir, "HUGE.md");
-  fs.writeFileSync(bigFile, "x".repeat(2 * 1024 * 1024 + 64));
-  _setSealed(true);
-  try {
-    const chk = sealMemoryCheck(memProj);
-    assert.ok(chk && chk.skipped.length === 1, `sealMemoryCheck 应返回 skipped 列表，实得: ${JSON.stringify(chk)}`);
-    assert.equal(fs.existsSync(bigFile), false);
-    assert.equal(fs.existsSync(bigFile + ".ccapp-skip"), true);
-  } finally {
-    _setSealed(false);
-    fs.rmSync(mdir, { recursive: true, force: true });
-  }
 
   // 4c) userconf：运行中并行安装组件技能（ucAppBegin -> write -> ucAppWrote）不得被 ucAfterRun 误报为篡改
   _ucReset();

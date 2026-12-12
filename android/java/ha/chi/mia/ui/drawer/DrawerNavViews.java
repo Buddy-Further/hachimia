@@ -170,8 +170,6 @@ final class DrawerNavViews {
     void setAccountInfo(String subtitle) { accountFooter.setSubtitle(subtitle); }
     void setAccountProfile(String displayName, String avatarDataUrl) { accountFooter.setProfile(displayName, avatarDataUrl); }
     void setSettingsOpen(boolean open) { accountFooter.setSettingsOpen(open); }
-    void toggleSearchFilter() { if (navListener != null) navListener.onToggleSearchFilter(); }
-    boolean searchExpanded() { return isSearchExpanded.getAsBoolean(); }
 
     void setActivePage(String pageId) {
         String next = pageId == null ? "" : pageId;

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { serveStatic, _staticForTest } from "../gw/http.mjs";
+import { staticMac } from "../gw/access.mjs";
 
 let ok200 = 0, handled = 0;
 const srv = http.createServer((req, res) => {
@@ -31,4 +32,19 @@ test("流水线 300 个 2MB 字体请求、一个字节不读：只排得进单�
   assert.equal(r.status, 200);
   assert.equal((await r.arrayBuffer()).byteLength, 2138828);
   assert.equal(_staticForTest.pending(), 0, "正常发完也归还");
+});
+
+test("静态资源 HMAC 验签头：带合法 X-CC-Nonce 返回匹配 x-cc-mac，非法或缺失不给", async () => {
+  const nonce = "0123456789abcdef0123456789abcdef";
+  const rOk = await fetch(`http://127.0.0.1:${srv.address().port}/xterm.css`, { headers: { "x-cc-nonce": nonce } });
+  assert.equal(rOk.status, 200);
+  const body = Buffer.from(await rOk.arrayBuffer());
+  const want = staticMac(nonce, "/xterm.css", body, "127.0.0.1");
+  assert.ok(want && want.length > 0, "测试环境应生成有效 staticMac");
+  assert.equal(rOk.headers.get("x-cc-mac"), want);
+
+  const rBad = await fetch(`http://127.0.0.1:${srv.address().port}/xterm.css`, { headers: { "x-cc-nonce": "not-hex" } });
+  assert.equal(rBad.status, 200);
+  assert.equal(rBad.headers.get("x-cc-mac"), null);
+  assert.equal(_staticForTest.pending(), 0);
 });

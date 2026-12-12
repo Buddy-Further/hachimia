@@ -5,8 +5,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import ha.chi.mia.NativeHostBridge;
-import ha.chi.mia.ui.model.MiniJson;
-import ha.chi.mia.ui.net.ToolGatewayClient;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UserFontStore;
 
@@ -22,12 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 
-/** 从网关 /api/fonts 与 /api/fonts/file/<id> 拉取并持久缓存用户导入字体到 filesDir/user-fonts/。 */
+/** 从网关 /api/fonts/file/<id> 拉取并持久缓存用户导入字体到 filesDir/user-fonts/。 */
 final class UserFontSync {
-    record FontItem(String id, String name, String fmt) {}
-
     private static final long MAX_FONT_BYTES = 32L * 1024L * 1024L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
@@ -39,27 +34,6 @@ final class UserFontSync {
 
     private UserFontSync() {}
 
-    static void fetchListAsync(Context ctx, Consumer<List<FontItem>> onResult) {
-        if (ctx == null || onResult == null) return;
-        Context app = ctx.getApplicationContext();
-        IO.execute(() -> {
-            List<FontItem> list = new ArrayList<>();
-            try (ToolGatewayClient gw = new ToolGatewayClient(app)) {
-                ToolGatewayClient.Reply r = gw.json("GET", "/api/fonts", null, 5000);
-                if (r.ok()) {
-                    for (Object o : MiniJson.asArr(r.object().get("items"))) {
-                        Map<String, Object> m = MiniJson.asObj(o);
-                        String id = MiniJson.str(m, "id", "");
-                        if (!UserFontStore.isValidId(id)) continue;
-                        String name = MiniJson.str(m, "name", id);
-                        list.add(new FontItem(id, name.isEmpty() ? id : name, MiniJson.str(m, "fmt", "ttf")));
-                    }
-                }
-            } catch (Exception ignored) { /* 网关离线或暂不可达时返回空表 */ }
-            MAIN.post(() -> onResult.accept(list));
-        });
-    }
-
     static void ensureActiveCached(Context ctx, Runnable onReady) {
         if (ctx == null) return;
         Context app = ctx.getApplicationContext();
@@ -70,13 +44,6 @@ final class UserFontSync {
         if (!readId.isEmpty() && !readId.equals(uiId) && !UserFontStore.isCached(app, readId)) {
             downloadAsync(app, readId, onReady, 0);
         }
-    }
-
-    static void ensureFontCached(Context ctx, String id, Runnable onReady) {
-        if (ctx == null || !UserFontStore.isValidId(id)) return;
-        Context app = ctx.getApplicationContext();
-        if (UserFontStore.isCached(app, id)) { if (onReady != null) MAIN.post(onReady); return; }
-        downloadAsync(app, id, onReady, 0);
     }
 
     private static void downloadAsync(Context app, String id, Runnable onReady, int attempt) {

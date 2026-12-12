@@ -170,9 +170,8 @@ public final class PathTargetTest {
 
         // Large file with line number still classifies as TEXT_OR_CODE and preserves line
         PathTarget largeLine = PathTarget.parse("/data/data/ha.chi.mia/files/home/workspace/MainActivity.java:2000", 0);
-        check(largeLine != null && largeLine.line() == 2000 && largeLine.kind() == PathTarget.Kind.TEXT_OR_CODE
-                && AdminValues.TEXT_MAX == 48 * 1024,
-            "MainActivity.java:2000 preserves line 2000 with AdminValues.TEXT_MAX == 48KB");
+        check(largeLine != null && largeLine.line() == 2000 && largeLine.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "MainActivity.java:2000 preserves line 2000 as TEXT_OR_CODE");
     }
 
     private static void testNullAndNonLocalInputsDoNotCrash() {

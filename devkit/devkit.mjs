@@ -841,9 +841,9 @@ if (cmd === "ldso") {
   const vdir = opt("vendored"), vjson = vdir && path.join(vdir, "ld.json"), vso = vdir && path.join(vdir, "ld-linux-aarch64.so.1");
   const vrec = vjson && fs.existsSync(vjson) ? JSON.parse(fs.readFileSync(vjson, "utf8")) : null;
   const gwpin = gwpinPath ? JSON.parse(fs.readFileSync(gwpinPath, "utf8")) : null;
-  const gwLdSha = gwpin && gwpin.glibc && gwpin.glibc["ld-linux-aarch64.so.1"] && gwpin.glibc["ld-linux-aarch64.so.1"].sha256;
+  const gwLdSha = gwpin && ((gwpin.ldso && gwpin.ldso.sha256) || (gwpin.glibc && gwpin.glibc["ld-linux-aarch64.so.1"] && gwpin.glibc["ld-linux-aarch64.so.1"].sha256));
   if (gwpinPath && !/^[0-9a-f]{64}$/.test(gwLdSha || "")) {
-    throw new Error(`${gwpinPath} 里没有有效的 glibc["ld-linux-aarch64.so.1"].sha256`);
+    throw new Error(`${gwpinPath} 里没有有效的 ldso.sha256`);
   }
   // 离线快路径：--gwpin 已由 devkit-pin.json 密码学钉死；若仓库随带 ld.so 核过 ld.json 后改写出的 sha256 与 gwpin 一致，则 100% 离线产出
   if (gwpin && vrec && vrec.sha256 && fs.existsSync(vso)) {
@@ -896,7 +896,7 @@ if (cmd === "ldso") {
   console.log(`✓ ${out}  glibc ${rec.version} · ${buf.length} 字节 · 前缀改写 ${n} 处 · sha256 ${gotSha}`);
   process.exit(0);
 }
-// gwpin：网关和 claude 执行链上来自工具包的文件（node 及它要的库、termux-exec 的预加载库、glibc 的 ld.so 和 claude 要的库）
+// gwpin：网关自身执行链上来自工具包的文件（node 及它要的库、termux-exec 的预加载库）
 // 装好后应有的 sha256，build.sh 打进 APK（assets/gwpin.json）。应用起网关前按它核、把这些文件拷一份到
 // files/gw/（usr 外面：pkg 升级、工具包更新都碰不到），网关只从那里加载（安全 4 第 2 层，GwRuntime.java）。
 // 来源是钉住那一版工具包的基础模块包（已按目标包名改好前缀）：APK 钉的 devkit-pin.json → modules.json 的 sha256 → 基础模块包的 sha256，一路核下来。
@@ -905,8 +905,6 @@ if (cmd === "ldso") {
 //   node devkit.mjs gwpin --pin <devkit-pin.json> [--target 包名] [--out 文件] [--vendored 目录]
 // --target 和钉的工具包不是同一个包名时（开发版 cc.codrdev 用正式版的工具包），按同样的等长替换改一遍前缀再算
 const BIONIC_SYS = new Set(["libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so"]);
-// claude（Bun，glibc）要的：版本号写在 soname 里、多年不变，直接列
-const CLAUDE_GLIBC = ["ld-linux-aarch64.so.1", "libc.so.6", "librt.so.1", "libpthread.so.0", "libdl.so.2", "libm.so.6"];
 // 网关的库运行时按不带版本的名字 dlopen 的：libcrypto 初始化时 COMP_zlib 开 "libz.so"（strace 实测 11-05）。
 // files/gw 里没有就落到 RUNPATH 的 $PREFIX/lib，等于从 pkg 管的目录加载代码
 const GW_DLOPEN = ["libz.so"];
@@ -963,7 +961,7 @@ if (cmd === "gwpin") {
   const target = opt("target", pin.target);
   const out = opt("out", path.join(OUT, `gwpin-${target}.json`));
   const vdir = opt("vendored"), vfile = vdir && path.join(vdir, `gwpin-${target}.json`);
-  const key = `gwpin3:${pin.tag}:${pin.modules && pin.modules.sha256}`;   // 前缀是算法版本：收哪些文件的规则改了就换，仓库里存的旧结果自动作废
+  const key = `gwpin5:${pin.tag}:${pin.modules && pin.modules.sha256}`;   // 前缀是算法版本：收哪些文件的规则改了就换，仓库里存的旧结果自动作废
   if (vfile && fs.existsSync(vfile)) {
     const v = JSON.parse(fs.readFileSync(vfile, "utf8"));
     if (v.key === key && v.target === target) {
@@ -1021,20 +1019,11 @@ if (cmd === "gwpin") {
     }
   }
   for (const n of GW_DLOPEN) gw[n] = must("lib/" + n, "网关的库运行时 dlopen");
-  // glibc：claude 直接要的之外，glibc 自己还会按需 dlopen（libnss_*、libresolv…），--library-path 只给受保护的那份，
-  // 所以 glibc/lib 顶层所有 ELF 共享库（连软链的名字）都收进来，约 5 MB
-  const glibc = {};
-  for (const n of CLAUDE_GLIBC) glibc[n] = must("glibc/lib/" + n, "claude");
-  for (const r of files.keys()) {
-    const m = /^glibc\/lib\/([^/]+\.so(?:\.[\d.]+)?)$/.exec(r);
-    if (!m || glibc[m[1]]) continue;
-    const e = entry(r);
-    if (e && files.get(e.src).data.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) glibc[m[1]] = e;
-  }
-  const text = JSON.stringify({ target, key, gw, glibc }, null, 1) + "\n";
+  const ldso = must("glibc/lib/ld-linux-aarch64.so.1", "APK 随包 libldlinux.so 离线校验");
+  const text = JSON.stringify({ target, key, gw, ldso }, null, 1) + "\n";
   fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, text);
   if (vfile) { fs.mkdirSync(vdir, { recursive: true }); fs.writeFileSync(vfile, text); console.log(`  ⚠ 已更新 ${vfile}，记得提交`); }
-  console.log(`✓ ${out}  网关 ${Object.keys(gw).length} 个文件 · glibc ${Object.keys(glibc).length} 个`);
+  console.log(`✓ ${out}  网关 ${Object.keys(gw).length} 个文件 + ldso`);
   process.exit(0);
 }
 async function ldFromDeb(rec) { return ldFile(await ldDeb(rec)); }

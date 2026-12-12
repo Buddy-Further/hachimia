@@ -34,11 +34,8 @@ const APK = path.join(ROOT, "dist/hachimia.apk");
 const APK36 = path.join(ROOT, "dist/hachimia-36.apk");
 const STEPS = ["preflight", "bump", "changelog", "commit", "build", "verify", "push", "release", "check", "site", "install"];
 const PUBLIC = ["push", "release", "check", "site"];
-// 官网：hachimia 暂无独立站点（E-09）。HACHIMIA_SITE 配了才走 site 同步；没配时 S.site() 直接跳过
-// （state.done.site 记 "skipped"，--check 不会再去核它）。cccodroid.net / 167.160.161.115 是 cccodroid 的
-// 旧基础设施，site 同步已停用：就算配了 HACHIMIA_SITE，S.site() 也会直接报错停下，不会连这台旧 VPS。
-// hachimia 有自己的 VPS/站点之前不要改这里——涉及服务器归属与密钥，不是改个域名就能用的事。
-const SITE = process.env.HACHIMIA_SITE || "", VPS = "root@167.160.161.115", VPS_KEY = path.join(HOME, ".ssh/vps-keys/167.160.161.115-root");
+// 官网：hachimia 暂无独立站点（E-09）。HACHIMIA_SITE 没配时 S.site() 直接跳过；
+// 若误配 HACHIMIA_SITE 则直接报错停下，待 hachimia 有自有站点后再接入。
 
 const argv = process.argv.slice(2);
 const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
@@ -227,40 +224,9 @@ const S = {
       state.siteSkipped = true;   // 主流程把 done.site 记成 "skipped"，别让 --check 以为这步真做过
       return;
     }
-    // 停用守卫：下面的 ssh / Cloudflare 目标仍是 cccodroid 的旧基础设施（167.160.161.115 / cccodroid.net），
-    // hachimia 没有自己的 VPS/站点之前不许走这条路。配了 HACHIMIA_SITE 也不放行，直接报错停下。
-    throw new Error("site 同步已停用：167.160.161.115 / cccodroid.net 是 cccodroid 的旧基础设施，hachimia 有自己的 VPS/站点之前不发 site");
-    // 1) 让 VPS 现在就重新生成（平时靠定时器，等不及）；钥匙只交路径，不读出来
-    run("ssh", ["-F", "/dev/null", "-i", path.join(VPS_KEY, "id_ed25519"), "-o", "IdentitiesOnly=yes", "-o", `UserKnownHostsFile=${path.join(VPS_KEY, "known_hosts")}`,
-      "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", VPS, "systemctl start cccodroid-site.service"]);
-    // 2) 清 CF 上直链的缓存：不清的话 /dl/hachimia.apk 还会给旧包
-    const files = ["/dl/hachimia.apk", "/dl/hachimia-36.apk", `/dl/v${VER}/hachimia.apk`, `/dl/v${VER}/hachimia-36.apk`, "/", "/known-issues"].map((f) => SITE + f);
-    run("cf", ["POST", "/zones/zone:cccodroid.net/purge_cache", JSON.stringify({ files })], { env: { ...process.env, CF_WRITE: "1" }, stdio: ["ignore", "ignore", "inherit"] });
-    siteVerify();
+    throw new Error("site 同步已停用：hachimia 暂无自有站点与镜像基础设施");
   },
 };
-
-// 官网直链给的是不是新包（先按大小等 CF 边缘换新，几秒的事、重试几次；对上了再下回来核 sha256，审查 10-29 L20）。
-// 预发布不进 /dl/hachimia.apk，只核带版本号的。--check 也用它（只读）
-function siteVerify() {
-  if (!SITE) throw new Error("未配置 HACHIMIA_SITE，无法核对官网直链（hachimia 暂无独立站点）");
-  const want = [[`/dl/v${VER}/hachimia.apk`, state.size, state.sha], [`/dl/v${VER}/hachimia-36.apk`, state.size36, state.sha36]];
-  if (!state.prerelease) want.push(["/dl/hachimia.apk", state.size, state.sha], ["/dl/hachimia-36.apk", state.size36, state.sha36]);
-  for (const [f, size, sha] of want) {
-    let got = "";
-    for (let i = 0; i < 6; i++) {
-      if (i) spawnSync("sleep", ["5"]);
-      try { got = (sh("curl", ["-fsSI", SITE + f]).match(/^content-length:\s*(\d+)/im) || [])[1] || ""; } catch { got = "失败"; }
-      if (+got === size) break;
-    }
-    if (+got !== size) throw new Error(`${SITE}${f} 给的是 ${got} 字节，新包 ${size}；等一会儿再跑同一条命令`);
-    const tmp = path.join(W, "site.apk");
-    run("curl", ["-fsSL", "--retry", "3", "-o", tmp, SITE + f]);
-    const h = shaFile(tmp); fs.rmSync(tmp);
-    if (h !== sha) throw new Error(`${SITE}${f} 下回来的 sha256 ${h} ≠ 新包 ${sha}`);
-    console.log(`  ✓ ${f}  ${size}  sha256 对上`);
-  }
-}
 
 Object.assign(S, {
   install() {
@@ -290,8 +256,8 @@ const plan = DEV ? ["build", "verify", ...(INSTALL ? ["install"] : [])]
   : STEPS.filter((s) => (PUBLIC.includes(s) ? PUBLISH : s === "install" ? INSTALL : true));
 if (CHECK_ONLY) {
   let bad = 0;
-  for (const s of ["verify", ...(state.done.release ? ["check"] : []), ...(state.done.site && state.done.site !== "skipped" ? ["site"] : [])]) {
-    try { await (s === "site" ? siteVerify() : S[s]()); console.log(`✓ ${s}`); } catch (e) { bad++; console.log(`✗ ${s}：${e.message}`); }
+  for (const s of ["verify", ...(state.done.release ? ["check"] : [])]) {
+    try { await S[s](); console.log(`✓ ${s}`); } catch (e) { bad++; console.log(`✗ ${s}：${e.message}`); }
   }
   process.exit(bad ? 1 : 0);
 }

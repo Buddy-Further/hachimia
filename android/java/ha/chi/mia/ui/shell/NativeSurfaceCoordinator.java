@@ -106,7 +106,6 @@ public final class NativeSurfaceCoordinator {
 
     boolean isSettingsOpen() { return settingsOverlay.isOpen(); }
     boolean isCenterPageOpen() { return centerPages.isOpen(); }
-    String activeCenterPage() { return centerPages.activePageId(); }
 
     void updateLiveSnapshot(LiveStatusModels.LiveSnapshot snap) {
         latestSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;

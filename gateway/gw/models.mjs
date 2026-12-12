@@ -427,9 +427,6 @@ async function fetchModelsOf(p, force, guess) {
         if (key) {
           if (isGeminiProvider(p)) {
             headers["x-goog-api-key"] = key;
-          } else if (p.modelsAuth === "x-api-key") {
-            headers["x-api-key"] = key;
-            headers["anthropic-version"] = "2023-06-01";
           } else if (p.modelsAuth !== "none") {
             headers.Authorization = `Bearer ${key}`;
           }

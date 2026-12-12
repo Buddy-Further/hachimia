@@ -188,24 +188,3 @@ test("P2-15: zipReadCore rejects truncated central dir and spoofed stored csize 
   const zipBuf = Buffer.concat([lfh, payload, cdh, eocd]);
   assert.throws(() => zipReadCore(zipBuf, 100, fail), { zipCode: "tooBig" });
 });
-
-test("P2-18: gwpin fails closed when CCAPP_GW_GLIBC_PIN is malformed JSON", async () => {
-  const gwpinPath = path.join(GW_DIR, "gwpin.mjs");
-  const res = await new Promise((resolve) => {
-    const c = spawn(process.execPath, [
-      "--input-type=module",
-      "-e",
-      `import { gwGlibcBad } from ${JSON.stringify(gwpinPath)};
-       console.log(JSON.stringify(gwGlibcBad()));`,
-    ], {
-      env: { ...process.env, CCAPP_GW_GLIBC_PIN: "{not-valid-json", CCAPP_GW_GLIBC_LIB: "/tmp" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    c.stdout.on("data", (d) => { out += d; });
-    c.on("close", (code) => resolve({ code, out }));
-  });
-  assert.equal(res.code, 0);
-  const bad = JSON.parse(res.out.trim());
-  assert.deepEqual(bad, ["CCAPP_GW_GLIBC_PIN"]);
-});

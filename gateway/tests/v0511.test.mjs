@@ -70,7 +70,7 @@ test("翻历史：派出了没结束、眼下不在跑的按已停止补；在�
 // 巨型会话：按行流式读写、流式 zip 导出导入
 import crypto from "node:crypto";
 import { forEachLine, rewriteLines, zipEntries, zipExtract, zipToFile } from "../gw/bigfile.mjs";
-import { zipBuild, zipRead } from "../gw/sessionops.mjs";
+import { zipReadAsync } from "../gw/sessionops.mjs";
 const T = (n) => path.join(process.env.CCAPP_TMP, n);
 
 test("forEachLine 与 split 逐行一致（跨块的长行、结尾有无换行、中文）", () => {
@@ -90,7 +90,7 @@ test("流式 zip：写出的包老读法也认，老包流式读法也认；解�
   const big = crypto.randomBytes(1 << 20).toString("hex").repeat(3);   // 6 MB，跨好几块
   fs.writeFileSync(T("big.txt"), big);
   await zipToFile(T("a.zip"), [{ name: "m.json", data: "{}" }, { name: "d/big.txt", file: T("big.txt") }, { name: "empty", data: "" }]);
-  const old = zipRead(fs.readFileSync(T("a.zip")));
+  const old = await zipReadAsync(fs.readFileSync(T("a.zip")));
   assert.deepEqual(old.map((e) => [e.name, e.data.length]), [["m.json", 2], ["d/big.txt", big.length], ["empty", 0]]);
   const ents = zipEntries(T("a.zip"));
   await zipExtract(T("a.zip"), ents[1], T("out.txt"), { left: Infinity }, null);
@@ -98,7 +98,7 @@ test("流式 zip：写出的包老读法也认，老包流式读法也认；解�
   await zipExtract(T("a.zip"), ents[2], T("out0"), { left: 0 });
   assert.equal(fs.readFileSync(T("out0"), "utf8"), "");
   await assert.rejects(zipExtract(T("a.zip"), ents[1], T("out2.txt"), { left: 1000 }), /太大/);
-  fs.writeFileSync(T("b.zip"), zipBuild([{ name: "s.txt", data: "abc" }, { name: "z.txt", data: "q".repeat(5000) }]));
+  await zipToFile(T("b.zip"), [{ name: "s.txt", data: "abc" }, { name: "z.txt", data: "q".repeat(5000) }]);
   const e2 = zipEntries(T("b.zip"));
   await zipExtract(T("b.zip"), e2[0], T("s.txt"), { left: 99 }); await zipExtract(T("b.zip"), e2[1], T("z.txt"), { left: 1e6 });
   assert.equal(fs.readFileSync(T("s.txt"), "utf8"), "abc"); assert.equal(fs.readFileSync(T("z.txt"), "utf8").length, 5000);
@@ -127,7 +127,7 @@ test("会话导出再导入（流式）：cwd 改成本机工作区、子代理�
   const ents = zipEntries(ex.file);
   const files = [];
   for (const e of ents) { await zipExtract(ex.file, e, T("x-" + files.length), { left: Infinity }); const d = fs.readFileSync(T("x-" + files.length)); files.push({ name: e.name.replaceAll(sid, nid), data: e.name === "manifest.json" ? d.toString().replaceAll(sid, nid) : d }); }
-  fs.writeFileSync(T("re.zip"), zipBuild(files));
+  await zipToFile(T("re.zip"), files);
   const r = await ops.importSessions(T("re.zip"));
   assert.deepEqual(r.imported, [nid]);
   const f = findSessionFile(nid).file;

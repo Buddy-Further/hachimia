@@ -288,10 +288,8 @@ test("P3-01 全路由 POST 收到非对象 JSON（null/123/[]/\"str\"/畸形）�
   const endpoints = [
     "/api/settings",
     "/api/providers/save",
-    "/api/providers/delete",
     "/api/providers/test",
     "/api/providers/fetch-models",
-    "/api/key",
     "/api/login/start",
     "/api/login/code",
     "/api/mem/clear",
@@ -331,7 +329,6 @@ test("P3-01 全路由 POST 收到非对象 JSON（null/123/[]/\"str\"/畸形）�
     "/api/safe-mode",
     "/api/notices/dismiss",
     "/api/ui",
-    "/api/freeze",
   ];
   const badBodies = ["null", "123", "[]", '"hello"', "{not-json"];
   try {

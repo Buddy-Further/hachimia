@@ -12,8 +12,6 @@ const actionClient = fs.readFileSync(new URL("../../android/java/ha/chi/mia/ui/n
 test("安卓侧 P4 原生附件与分享交接：上传前加计数、收尾减计数并附入输入栏，MainActivity 零旧网页事件", () => {
   assert.ok(java.includes("bridgeShare.onNewIntent(i)") && java.includes("p0Shell.onActivityResult(req, res, data)"),
     "MainActivity 应将分享与文件选择回调交由 MainBridgeShareHelper 与 p0Shell");
-  assert.ok(java.includes("SHARE_MAX") && java.includes("BIG_ATTACH"),
-    "MainActivity 应保留 SHARE_MAX 与 BIG_ATTACH 常量");
   assert.ok(!java.includes('toPage("ccapp-attach-') && !java.includes("showWeb("),
     "MainActivity 不应残留旧网页附件事件或 showWeb");
   const upAt = shareHelper.indexOf("shareSink.adjustUploading(safeOwner, 1);");

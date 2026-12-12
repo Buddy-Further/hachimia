@@ -4,6 +4,7 @@
 // gateway/gw/devside.mjs, and gateway/server.mjs parsing logic.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GW_DIR = path.resolve(HERE, "../../gateway/gw");
 const SMT_FILE = path.join(HERE, "03_access_devside.smt2");
-const SCRATCH = "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/8c86921b-ede3-47cc-b442-7c89315aa44a/scratch/z3";
+const SCRATCH = process.env.VERIFY_SCRATCH || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "hachimia-verify", "z3");
 
 function parseZ3(txt) {
   const out = {};

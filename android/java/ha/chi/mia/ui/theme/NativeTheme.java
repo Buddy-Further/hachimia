@@ -131,15 +131,6 @@ public final class NativeTheme {
             t.useSerif ? "serif" : "sans", "m", false);
     }
 
-    public static NativeTheme fromTokens(Context ctx, Preset preset, boolean dark, ThemeTokens tokens) {
-        Preset p = preset == null ? Preset.PAPER : preset;
-        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        ThemeTokens t = tokens == null ? ThemePalettes.forLegacyPreset(p, dark) : tokens;
-        return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t,
-            ThemePrefs.migrateLegacyPreset(p.name()), dark ? "dark" : "light",
-            t.useSerif ? "serif" : "sans", "m", false);
-    }
-
     public static NativeTheme resolve(Context ctx, ThemePrefs prefs) {
         java.util.Map<String, String> raw = NativeHostBridge.readUiPrefs(ctx);
         ThemePrefs p = prefs == null ? ThemePrefs.readFrom(raw) : prefs;

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { CFG, log, tz } from "./config.mjs";
+import { CFG, log } from "./config.mjs";
 import { acpAgentSpawn, acpAgentDone, acpAgentMsg, acpAgentMsgOk, acpAgentResume } from "./agents.mjs";
 import { TOOL_OUT_MAX, UUID_EXACT_RE, fileUriToLocalPath, firstLineOf, readTaskLogTail } from "./acp-proc.mjs";
 

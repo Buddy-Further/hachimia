@@ -14,11 +14,12 @@ const { _schedForTest: S, routeSched } = await import("../gw/sched.mjs");
 const { QUEUE, END_HOOKS, INTERRUPTED, setInterrupted } = await import("../gw/queue.mjs");
 const { RUNS, maxParallel } = await import("../gw/runs.mjs");
 const { trashSession } = await import("../gw/sessionops.mjs");
+const { routeNative } = await import("../gw/native.mjs");
 const { routeSessions } = await import("../gw/sessions.mjs");
 const bus = await import("../gw/bus.mjs");
 
-const route = (fn) => http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); if ((await fn(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end(); });
-const srvS = route(routeSched), srvH = route(routeSessions);
+const route = (...fns) => http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); for (const fn of fns) if ((await fn(req, res, u, u.pathname)) !== NEXT) return; res.writeHead(404).end(); });
+const srvS = route(routeSched), srvH = route(routeNative, routeSessions);
 for (const s of [srvS, srvH]) await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
 after(() => { srvS.close(); srvH.close(); });
 const url = (s, p) => `http://127.0.0.1:${s.address().port}${p}`;
@@ -61,10 +62,10 @@ test("回收会话：清掉它的中断记录、广播 session_gone；打开它�
   assert.ok(seen.some((e) => e.type === "session_gone" && e.id === sid), "界面要收到 session_gone");
   const { INTERRUPTED: now } = await import("../gw/queue.mjs");
   assert.deepEqual(now.map((e) => e.id), ["r2", "r3"]);
-  const r = await fetch(url(srvH, "/api/session/" + sid));
+  const r = await fetch(url(srvH, "/api/native/session/" + sid));
   assert.equal(r.status, 404);
   assert.equal((await r.json()).trashed, true);
-  const r2 = await (await fetch(url(srvH, "/api/session/" + crypto.randomUUID()))).json();
+  const r2 = await (await fetch(url(srvH, "/api/native/session/" + crypto.randomUUID()))).json();
   assert.equal(r2.trashed, false);
 });
 

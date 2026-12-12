@@ -1,6 +1,6 @@
 import { LIVE, log } from "./config.mjs";
 import { RUNS } from "./runs.mjs";
-import { NEXT, sendJson, uiTag, writePaced } from "./http.mjs";
+import { NEXT, sendJson, writePaced } from "./http.mjs";
 import { flushPend, replayableRuns, snapshot } from "./queue.mjs";
 import { onTamper, tamperAck, tamperPending } from "./tamper.mjs";
 
@@ -273,7 +273,7 @@ export async function routeBus(req, res, u, p) {
     const cid = `${BOOT}-${(++cidSeq).toString(36)}`;
     // 要补发的先按条取成快照（这一刻的样子；之后的增量走下面的队列），再按对端的接收速度逐条写：
     // 以前拼成一整个字符串一次写出，整轮重放几十 MB 时就是双份内存，对端不收还全堆在缓冲里（审查 v0513b 低-4）
-    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...snapshot() })}\n\n`;
+    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), ...snapshot() })}\n\n`;
     const tail = `id: ${BOOT}.${BUS.seq}\ndata: {"type":"sync"}\n\n`;
     let lines;
     if (resume) {

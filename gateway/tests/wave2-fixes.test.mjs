@@ -445,24 +445,7 @@ rl.on("line", (line) => {
   const runSid = crypto.randomUUID();
 
   try {
-    // 1) sealed 模式下记忆目录含符号链接 -> sealPrepare 拦截，不启动 agy（已移除破甲文本检查，保留符号链接防护）
-    const projDir = path.join(tmpRoot, "sealed-proj");
-    fs.mkdirSync(projDir, { recursive: true });
-    const { memoryDir } = await import("../gw/seal.mjs");
-    const memDir = memoryDir(projDir);
-    fs.mkdirSync(memDir, { recursive: true });
-    const realMem = path.join(projDir, "real-mem.md");
-    fs.writeFileSync(realMem, "memory note\n");
-    fs.symlinkSync(realMem, path.join(memDir, "MEMORY.md"));
-    _setSealed(true);
-    await startRun({ id: "w2-22-seal", message: "hello", cwd: projDir, provider: PID });
-    await waitFor(() => evs.some((e) => e.type === "run_end" && e.runId === "w2-22-seal"));
-    assert.equal(evs.find((e) => e.type === "run_end" && e.runId === "w2-22-seal").failed, true);
-    assert.equal(fs.readFileSync(promptLog, "utf8"), "", "sealPrepare 拦截时不得起 agy");
-    fs.rmSync(memDir, { recursive: true, force: true });
-    _setSealed(false);
-
-    // 2) ucBeforeRun：若 .claude/settings.json 在已确认记录之外发生漂移，useAcp 启动前阻止/弹卡
+    // ucBeforeRun：若 .claude/settings.json 在已确认记录之外发生漂移，useAcp 启动前阻止/弹卡
     ucKeep(ucPending()?.rels || []);
     const claudeDir = path.join(CFG.home, ".claude");
     fs.mkdirSync(claudeDir, { recursive: true });

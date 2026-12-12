@@ -15,8 +15,8 @@ const cli = path.join(root, "fake-cli.sh"), argLog = path.join(root, "argv.log")
 const failOnce = path.join(root, "fail-once"), failAll = path.join(root, "fail-all");
 const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
 fs.writeFileSync(cli, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done >> '${argLog}'\nprintf '\\n' >> '${argLog}'\nsub=""; prev=""\nfor a in "$@"; do if [ "$prev" = "mcp" ]; then sub="$a"; break; fi; prev="$a"; done\ncase "$sub" in\n  remove) exit 0 ;;\n  add|add-json) if [ -f '${failAll}' ]; then exit 1; elif [ -f '${failOnce}' ]; then rm -f '${failOnce}'; exit 1; fi ;;\nesac\nexit 0\n`, { mode: 0o700 });
-const prev = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.agy = cli; PATHS.claude = process.execPath; PATHS.loader = PATHS.claudeLoader = cli;
+const prev = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader };
+PATHS.agy = cli; PATHS.claude = process.execPath; PATHS.loader = cli;
 const { editMcp, getMcp, _extForTest } = await import("../gw/extensions.mjs");
 const { mcpAddArgs } = _extForTest;
 const { extOff, saveExtOff, EXT_OFF_FILE } = await import("../gw/extoff.mjs");

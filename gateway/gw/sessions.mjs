@@ -3,18 +3,16 @@ import path from "node:path";
 import crypto from "node:crypto";
 import readline from "node:readline";
 import { CFG, LAST_LANG, PATHS, SID_RE, log, tr, tz } from "./config.mjs";
-import { TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, importSessions, listTrash, purgeTrash, realWorkspace, restoreSession, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
-import { tasksOf } from "./tasks.mjs";
+import { TRASH_KEEP_DAYS, exportSessions, deleteMessage, importSessions, listTrash, purgeTrash, realWorkspace, restoreSession, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
 import { backfillAgents, readAgentIndex, settleAgentRecs } from "./agents.mjs";
-import { bodyToFile, forEachLine } from "./bigfile.mjs";
-import { agentFilesOf, findLineOffset, latestContextTokens, lineHas, readSessionForward, readSessionPage, transcriptItems } from "./transcript.mjs";
-import { incompleteItem } from "./incomplete.mjs";
+import { bodyToFile } from "./bigfile.mjs";
+import { agentFilesOf, readSessionPage, transcriptItems } from "./transcript.mjs";
 import { runList, runOfSession } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
-import { closeAcpSession, getLiveAcpAgentIds, getLiveAcpAgentRecords, hasAcpIdleBurst } from "./acp.mjs";
+import { getLiveAcpAgentIds, getLiveAcpAgentRecords, hasAcpIdleBurst } from "./acp.mjs";
 import { publish } from "./bus.mjs";
 
 // ── 会话重命名表 ──────────────────────────────────────────────────────
@@ -599,78 +597,6 @@ export async function routeSessions(req, res, u, p) {
     const [id, action] = rest.split("/");
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id || "")) return sendJson(res, 400, { error: "bad session id" });
     const found = findSessionFile(id);
-
-    if (req.method === "GET" && !action) {
-      // trashed：在回收站里（可恢复）。界面据此给「恢复」，而不是一律当成没了（#173）
-      const live = runOfSession(id);
-      if (!found) {
-        // 新建会话首轮还在跑、jsonl 尚未落盘时，返回空历史 + liveRunId 让前端无缝接上 SSE 实时流，不报 404
-        if (live && !live.ended) {
-          const fallbackTitle = String(live.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || "(无标题)";
-          return sendJson(res, 200, {
-            id,
-            title: NAMES[id] || fallbackTitle,
-            cwd: live.cwd || CFG.workspace,
-            items: [],
-            cursor: 0,
-            size: 0,
-            contextTokens: 0,
-            liveRunId: live.id,
-            tasks: tasksOf(id),
-          });
-        }
-        return sendJson(res, 404, { error: "not found", trashed: inTrash(id) });
-      }
-      const meta = peekSession(found.file);
-      const limit = Math.min(200, Math.max(10, Number(u.searchParams.get("limit")) || 40));
-      // 正在生成的那一轮走事件总线，这里不重复给
-      const excludeFrom = Number(u.searchParams.get("exclude")) || (live ? live.startedAt : 0);
-      // 书签 / 上次读到：anchor=消息 uuid（或 start）→ 字节偏移，从那里往后读；after=往下续读
-      let fwd = null;
-      if (u.searchParams.has("anchor")) {
-        const a = String(u.searchParams.get("anchor"));
-        if (a === "start") fwd = 0;
-        else {
-          const hint = u.searchParams.has("off") ? Number(u.searchParams.get("off")) : NaN;
-          // 书签 / 上次读到带着字节位置：核对不上就从那里往后找，再不行才从头
-          const ok = Number.isFinite(hint) && hint >= 0;
-          fwd = ok && await lineHas(found.file, hint, a) ? hint : ok && hint > 0 ? await findLineOffset(found.file, a, hint) : -1;
-          if (fwd < 0) fwd = await findLineOffset(found.file, a);
-          if (fwd < 0) return sendJson(res, 404, { error: "anchor not found" });
-        }
-      } else if (u.searchParams.has("after")) fwd = Math.max(0, Number(u.searchParams.get("after")) || 0);
-      const page = fwd !== null
-        ? await readSessionForward(found.file, { after: fwd, limit, excludeFrom })
-        : await readSessionPage(found.file, { before: u.searchParams.has("before") ? Number(u.searchParams.get("before")) : null, limit, excludeFrom });
-      // 有子代理记录的 Agent 卡打个标，前端据此给「查看过程」（仅 Claude CLI 子代理目录）；
-      // ACP 联络簿或活跃 ACP 子代理通过 hasAgents 告知前端调用 agLoad（P0-10）
-      const subs = agentFilesOf(found.file);
-      if (subs.size) for (const it of page.items) if (it.role === "tool_use" && subs.has(it.id)) it.sub = true;
-      const hasAgents = subs.size > 0
-        || (meta.cwd ? readAgentIndex(meta.cwd, id, 1).length > 0 : false)
-        || getLiveAcpAgentIds(id).size > 0;
-      // 上一轮没跑完的持久提示（FIND-040）：中断卡被忽略 / 清掉后，半截回复也要能认出来。
-      // 只在这一页读到了记录末尾时挂在最后一条之后；这个会话正在生成就先不挂
-      const atEnd = fwd !== null ? page.next === page.size : !u.searchParams.has("before");
-      const inc = incompleteItem(id, { atEnd, live: !!live });
-      if (inc) page.items.push(inc);
-      const wantMeta = !u.searchParams.has("before") && (!u.searchParams.has("after") || u.searchParams.get("meta") === "1");
-      return sendJson(res, 200, {
-        id,
-        title: sessionTitle(id, meta),
-        cwd: meta.cwd,
-        items: page.items,
-        cursor: fwd !== null ? page.from : page.cursor,
-        next: fwd !== null ? page.next : undefined,
-        size: page.size,
-        // 正向读的那一页本身不带用量：首屏（书签 / 上次读到 / 章节）另从尾部取最新的，翻页不取（#89）
-        contextTokens: fwd === null ? page.contextTokens : u.searchParams.has("after") ? undefined : await latestContextTokens(found.file),
-        liveRunId: live ? live.id : null,
-        ...(hasAgents ? { hasAgents: true } : {}),
-        // 翻页不带；重连续读的首屏（after + meta=1）要带，界面刚把它们清掉（#178-1）
-        tasks: wantMeta ? tasksOf(id) : undefined,
-      });
-    }
 
     // 子代理联络簿：有落盘的读落盘（网关跑的时候记的），没有就从 claude 的记录里现推（旧会话，不写文件）
     if (req.method === "GET" && action === "agents") {

@@ -121,6 +121,13 @@ public final class SettingsClientsWave4Test {
         SettingsProviderClient.ProvidersResult prBad = SettingsProviderClient.parseProvidersBody("{bad");
         check(!prBad.ok() && prBad.data().providers().isEmpty() && !prBad.error().isEmpty(),
             "parseProvidersBody malformed JSON");
+        SettingsProviderClient.ProvidersResult prErr = SettingsProviderClient.parseProvidersBody(
+            "{\"error\":\"gateway unavailable\"}");
+        check(!prErr.ok() && prErr.data().activeId().isEmpty() && "gateway unavailable".equals(prErr.error()),
+            "parseProvidersBody rejects error envelope");
+        SettingsProviderClient.ProvidersResult prEmpty = SettingsProviderClient.parseProvidersBody("{}");
+        check(prEmpty.ok() && prEmpty.data().activeId().isEmpty() && prEmpty.data().providers().isEmpty(),
+            "parseProvidersBody empty object yields empty ProvidersData");
 
         // 2. parseSaveProviderBody
         SettingsProviderClient.SaveProviderResult spOk = SettingsProviderClient.parseSaveProviderBody(

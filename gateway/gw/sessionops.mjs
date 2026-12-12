@@ -1,16 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { Worker } from "node:worker_threads";
-import { zipReadCore } from "./zipcore.mjs";
-import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, tr, tz } from "./config.mjs";
+import { CFG, PATHS, PREFIX, SID_RE, log, tz } from "./config.mjs";
 export { SID_RE } from "./config.mjs";
 import { NAMES, PEEK_CACHE, PINS, findSessionFile, forgetMisc, peekSession, saveNames, savePins } from "./sessions.mjs";
 import { agentsDir } from "./agents.mjs";
 import { LAST_SESSION, TRASH_HOOKS, forgetSession, runOfSession } from "./runs.mjs";
 import { checkSession, forgetSeal, neutralizeMarkers, resealAfterEdit, sealSession, isInjected } from "./integrity.mjs";
-import { forEachLine, lineWriter, writeAll, zipEntries, zipExtract, zipToFile } from "./bigfile.mjs";
+import { forEachLine, lineWriter, zipEntries, zipExtract, zipToFile } from "./bigfile.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
@@ -789,48 +787,10 @@ function projectSlug(cwd) {
   return s.length <= 200 ? s : s.slice(0, 200) + "-" + crypto.createHash("sha256").update(p).digest("hex").slice(0, 8);
 }
 
-// 极简 zip（只 deflate / store，够会话包用）。不引第三方包：网关是单文件分发的
-export function zipBuild(entries) {
-  const locals = [], centrals = [];
-  let off = 0;
-  const dosTime = (d) => ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff;
-  const dosDate = (d) => (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
-  const now = new Date();
-  for (const e of entries) {
-    const name = Buffer.from(e.name, "utf8");
-    const raw = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data);
-    const comp = zlib.deflateRawSync(raw, { level: 6 });
-    const store = comp.length >= raw.length;
-    const body = store ? raw : comp;
-    const crc = zlib.crc32(raw) >>> 0;
-    const h = Buffer.alloc(30);
-    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6);
-    h.writeUInt16LE(store ? 0 : 8, 8); h.writeUInt16LE(dosTime(now), 10); h.writeUInt16LE(dosDate(now), 12);
-    h.writeUInt32LE(crc, 14); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(raw.length, 22);
-    h.writeUInt16LE(name.length, 26); h.writeUInt16LE(0, 28);
-    const c = Buffer.alloc(46);
-    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8);
-    c.writeUInt16LE(store ? 0 : 8, 10); c.writeUInt16LE(dosTime(now), 12); c.writeUInt16LE(dosDate(now), 14);
-    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24);
-    c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
-    locals.push(h, name, body);
-    centrals.push(c, name);
-    off += h.length + name.length + body.length;
-  }
-  const cd = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
-  return Buffer.concat([...locals, cd, end]);
-}
-
-// zip 读取本体在 zipcore.mjs（worker 也用）；这里只负责把错误码翻成界面语言
+// zip 读取本体在 zipcore.mjs（worker 线程里解）；这里只负责把错误码翻成界面语言
 const ZIP_MSG = { tooBig: "压缩包解开后太大（超过 {n} MB），没有导入", notZip: "不是 zip 文件", badDir: "zip 目录损坏", method: "不支持的压缩方式：{name}" };
 const zipFail = (code, vars) => new Error(tz(ZIP_MSG[code], vars));
-export function zipRead(buf, max = 512 * 1024 * 1024) {
-  return zipReadCore(buf, max, zipFail);
-}
-/** 同 zipRead，但在 worker 线程里解：解压期间网关别的请求照常处理（F7，导入技能包用）。结果、报错与 zipRead 一致 */
+/** 在 worker 线程里解 zip：解压期间网关别的请求照常处理（F7，导入技能包用） */
 export function zipReadAsync(buf, max = 512 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     // 只把这个包的字节交过去：buf 可能是大块共用内存（Buffer 池）里的一段，拷成独立的一份再转移

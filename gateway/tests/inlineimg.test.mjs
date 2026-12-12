@@ -100,7 +100,7 @@ test("接口设置：inlineImages 存得上、关掉就删、界面视图带出�
     assert.equal(r.provider.inlineImages, true);
     const r2 = await post("/api/providers/save", { id: "gemini-custom", inlineImages: false });
     assert.equal(r2.provider.inlineImages, false);
-    await post("/api/providers/delete", { id: "gemini-custom" });
+    await post("/api/providers/save", { id: "gemini-custom", clearKey: true });
   } finally { srv.close(); }
 });
 

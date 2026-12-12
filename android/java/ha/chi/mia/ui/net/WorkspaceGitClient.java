@@ -72,16 +72,6 @@ public final class WorkspaceGitClient {
         return s;
     }
 
-    public static boolean isRepoBusy(String dir) {
-        String key = canonicalRepoKey(dir);
-        return !key.isEmpty() && IN_FLIGHT.containsKey(key);
-    }
-
-    public static String activeOperation(String dir) {
-        String key = canonicalRepoKey(dir);
-        return key.isEmpty() ? "" : IN_FLIGHT.getOrDefault(key, "");
-    }
-
     /**
      * 记录用户已确认的仓库风险指纹。
      * 注：gateway/gw/git.mjs 无独立 /api/git/trust 端点，信任通过下一次受控 POST 的 body.trust 字段提交，

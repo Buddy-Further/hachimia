@@ -543,8 +543,8 @@ public final class QiusuoComposerDrawerTest {
         // 5. ComposerMetaBar without 额度 xx% & persistent turnStats + ComposerPillBar accent cursor
         String metaBarSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerMetaBar.java");
         String metaPillSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerMetaPillHelper.java");
-        check(metaBarSrc.contains("ComposerMetaPillHelper.setVis(quotaLabel, GONE)")
-                && metaPillSrc.contains("setVis(quotaLabel, View.GONE);")
+        check(!metaBarSrc.contains("quotaLabel")
+                && !metaPillSrc.contains("updateQuotaBadge")
                 && metaPillSrc.contains("new ForegroundColorSpan(theme.tokens.fg3Decor)"),
             "ComposerMetaBar removes 额度 xx% pill and styles · separator with fg3Decor");
         Method fmtStats = Class.forName("ha.chi.mia.ui.composer.ComposerMetaPillHelper")

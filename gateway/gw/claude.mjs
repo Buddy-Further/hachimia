@@ -1,14 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { CFG, LAST_LANG, PATHS, PREFIX, glibcEnv, log, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
-import { sealEnv, sealed } from "./edition.mjs";
+import { sealEnv } from "./edition.mjs";
 import { claudeSeal } from "./claudeseal.mjs";
-import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { openAiIngressFor } from "./openaicompat.mjs";
 import { MANAGED_PLUGINS_VER, providerProtocolOf } from "./teamwork-guard.mjs";
@@ -312,15 +310,6 @@ export function termKeyFile(p = PROVIDER) {
   } catch (e) { log("写终端密钥文件失败: " + e.message); return ""; }
 }
 
-/** 接口删掉后清掉它留在 .cache 里的密钥文件（FIND-052）：按 id 一份、终端一份；
- *  正在用的那家文件名不带 id，删的是当前接口时也要清（否则已删接口的 Key 一直留在盘上）。 */
-export function clearKeyCache(id, active) {
-  const safe = String(id).replace(/[^\w.-]/g, "_");
-  const files = [KEY_FILE + "-" + safe, KEY_FILE + "-term-" + safe];
-  if (active) files.push(KEY_FILE);
-  for (const f of files) { try { fs.unlinkSync(f); } catch {} }
-}
-
 /** 构造拉起原生 agy 的 [程序, 参数] */
 export function agyCmd(extra = []) {
   return [PATHS.agy, Array.isArray(extra) ? [...extra] : []];
@@ -338,8 +327,6 @@ export function stripAgyGlog(s) {
 /** 起 agy 之前核程序本身（claudeseal.mjs）：对不上返回给人看的原因，能起返回 ""。
  *  开会话以外的路也要核：mcp list、doctor、登录、补档、扩展命令都会执行它（审查 11-05 第 16 组 1） */
 export async function claudeBlocked() {
-  const gw = gwRuntimeBlocked();
-  if (gw) return gw;
   const s = await claudeSeal().catch((e) => ({ ok: false, why: e.message }));
   if (s.ok !== false) return "";
   return tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(s.why || "") });

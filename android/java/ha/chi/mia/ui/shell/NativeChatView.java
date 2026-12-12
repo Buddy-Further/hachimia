@@ -246,14 +246,6 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
     public boolean scrollToPermId(String permId) { return layoutHelper.scrollToPermId(permId); }
 
-    public ToolGroupBlock findToolGroup(String blockId) {
-        if (blockId == null || blockId.isEmpty()) return null;
-        for (UiBlock b : adapter.currentBlocks()) {
-            if (b instanceof ToolGroupBlock tg && blockId.equals(tg.blockId())) return tg;
-        }
-        return null;
-    }
-
     /** 局部刷新权限卡/工具组/书签按钮，绝不调用 notifyDataSetChanged（单遍 O(N) 按位派发）。 */
     public void refreshInteractiveBlocks() { refreshInteractiveBlocks(true); }
 
@@ -369,14 +361,14 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private void onReloadClicked() {
         recyclerView.stopScroll();
         resetViewCaches();
-        controller.reloadCurrent(true);
+        controller.reloadCurrent();
         syncStateImmediate();
     }
 
     private void onRetryClicked() {
         recyclerView.stopScroll();
         resetViewCaches();
-        controller.reloadCurrent(false);
+        controller.reloadCurrent();
         syncStateImmediate();
     }
 

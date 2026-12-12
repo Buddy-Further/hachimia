@@ -81,7 +81,6 @@ final class ChaosMetrics {
         }
 
         double p50() { return pct(0.50); }
-        double p90() { return pct(0.90); }
         double p95() { return pct(0.95); }
         double p99() { return pct(0.99); }
         double max() { return totals.isEmpty() ? 0.0 : Collections.max(totals); }

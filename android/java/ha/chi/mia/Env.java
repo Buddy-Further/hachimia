@@ -65,14 +65,8 @@ final class Env {
 
     static String spawnKey() { return spawnKey; }
 
-    static String bridgeWorkspaceDir() { return ""; }
-
     static void applyBridge(String host, int port, String token, String sk, String workspaceDir) {
         // P4 单包生产构建不再接受外部桥接覆盖；保留无操作兼容桩供 P0BridgeEnvTest 验证
-    }
-
-    static void clearBridge() {
-        // P4 单包生产构建保留无操作兼容桩
     }
 
     static String key() {
@@ -369,27 +363,6 @@ final class Env {
         return sb.toString();
     }
 
-    /** 原生桥（CCApp）的口令：每次进程启动随机生成，只经首页地址交给界面主框架。
-     *  addJavascriptInterface 会注入到 WebView 里的每一个 frame（包括 HTML 预览的 iframe），而且分不出是谁在调；
-     *  有副作用的方法都要带这个口令，预览页拿不到它（不同源，读不到主框架的地址和 sessionStorage）。10-25 安全审计 H-2 */
-    static final String BRIDGE_KEY;
-    static {
-        byte[] b = new byte[16];
-        new java.security.SecureRandom().nextBytes(b);
-        StringBuilder sb = new StringBuilder();
-        for (byte x : b) sb.append(String.format("%02x", x & 0xff));
-        BRIDGE_KEY = sb.toString();
-    }
-    static boolean bridgeOk(String k) {
-        return k != null && java.security.MessageDigest.isEqual(k.getBytes(), BRIDGE_KEY.getBytes());
-    }
-
-    /** WebView 首次加载的地址：#k= 把原生桥口令交给界面。放在 # 后面：只留在 WebView 里，不进请求行，
-     *  端口被别人抢占时发过去的请求里也没有它（11-03 审查 M-3）。Cookie 由 MainActivity 在核过身份后直接种（onBoot），地址里不再带令牌 */
-    static String uiUrl() {
-        return "http://" + host() + ":" + port() + "/#k=" + BRIDGE_KEY;
-    }
-
     final File files, usr, home, app, log;
     /** 「经加载器」执行方式：数据目录里的程序一律经 /system/bin/linker64（bionic）或 APK 里的 glibc ld.so 起 */
     final boolean loader;
@@ -545,9 +518,7 @@ final class Env {
         // config.mjs 里“claude 存在”会被当成“不是纯 agy 模式”（isAgyOnlyMode），
         // 导致 Claude-only 厂商照常展示、非 ACP 分支拿 glibc 加载器去跑 bionic 的 agy（A7）。
         e.put("CCAPP_APP_NAME", "hachimia");
-        // ld-linux --preload 给 claude 挂上：被 seccomp 拦下的调用改回 ENOSYS（Android 14 拦 epoll_pwait2）。
         // 应用自己的原生小库、小程序都在 APK 原生库目录里（应用 uid 改不了，安全 4 第 1 层；build.sh 打包时改名 libcc*.so）
-        e.put("CCAPP_CLAUDE_PRELOAD", nlib("libccenosys.so"));
         e.put("CCAPP_ENOSYS_RUN", nlib("libccenosysrun.so"));
         e.put("CCAPP_PTYHOST", nlib("libccptyhost.so"));
         e.put("CCAPP_LOADER_RUN", nlib("libccrun.so"));

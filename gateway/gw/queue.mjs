@@ -10,7 +10,6 @@ import { PERM_MODES, PROVIDER, keyOf, providerById } from "./providers.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
 // 这个会话真跑时用哪家：钉的 → 项目默认 → 全局（和 run.mjs 的 pickProvider 一致；只看钉的会漏掉项目，#102 04-004）
 const runProvider = (sid) => providerById(effectiveModel(sid).provider) || PROVIDER;
-import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { descendants, killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";

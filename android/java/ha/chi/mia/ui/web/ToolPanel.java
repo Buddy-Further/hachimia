@@ -74,7 +74,6 @@ public abstract class ToolPanel extends LinearLayout {
     }
 
     protected void title(String text) { title.setText(text); }
-    protected void hideHeader() { header.setVisibility(GONE); headerLine.setVisibility(GONE); }
     protected void addBelowHeader(View view) { addView(view, indexOfChild(headerLine) + 1); }
     protected void status(String text) { status(text, false); }
     protected void status(String text, boolean isError) {

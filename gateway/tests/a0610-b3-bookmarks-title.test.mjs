@@ -6,7 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, PATHS } from "../gw/config.mjs";
-import { NAMES, routeSessions } from "../gw/sessions.mjs";
+import { NAMES } from "../gw/sessions.mjs";
+import { routeNative } from "../gw/native.mjs";
+import { findLineOffset } from "../gw/transcript.mjs";
 
 const BM_FILE = path.join(CFG.home, "ccapp-bookmarks.json");
 const DIR = path.join(PATHS.projects, "-b3-bm");
@@ -53,13 +55,16 @@ test("书签标题：改名/自动起名优先，没有时用第一句提问", a
   delete NAMES[RENAMED];
 });
 
-test("书签跳转：anchor + off 定位到目标消息，缺失返回 404", async () => {
+test("书签跳转：anchor + off 定位到目标消息，缺失返回 -1 且接口回落最新页", async () => {
   const f = path.join(DIR, RENAMED + ".jsonl");
   const off = fs.readFileSync(f, "utf8").indexOf("\n") + 1;
-  const r = await call(routeSessions, "GET", `/api/session/${RENAMED}?anchor=${MARK_UUID}&off=${off}`);
+  const r = await call(routeNative, "GET", `/api/native/session/${RENAMED}?anchor=${MARK_UUID}&off=${off}`);
   assert.equal(r.code, 200);
-  assert.ok(r.body.items.some((it) => it.uuid === MARK_UUID));
-  const miss = await call(routeSessions, "GET", `/api/session/${RENAMED}?anchor=00000000-0000-0000-0000-000000000000`);
-  assert.equal(miss.code, 404);
-  assert.equal(miss.body.error, "anchor not found");
+  assert.equal(r.body.anchored, true);
+  assert.ok(r.body.blocks.some((b) => b.msgId === "u:" + MARK_UUID));
+  const missOff = await findLineOffset(f, "00000000-0000-0000-0000-000000000000");
+  assert.equal(missOff, -1);
+  const missRes = await call(routeNative, "GET", `/api/native/session/${RENAMED}?anchor=00000000-0000-0000-0000-000000000000`);
+  assert.equal(missRes.code, 200);
+  assert.ok(!missRes.body.anchored, "锚点缺失时应平滑回落到常规页（anchored 不为 true）");
 });

@@ -129,7 +129,6 @@ test("C-01.4: run.mjs ACP 主流程接线核验（neutralizeMarkers、SPOOF_NOTE
   assert.match(prepSeg, /SPOOF_NOTE/);
   const seg = src.slice(src.indexOf("export async function startRun"));
   assert.match(seg, /checkAppFiles\(\)/);
-  assert.match(seg, /gwRuntimeBlocked\(\)/);
   assert.match(seg, /claudeSeal\(cliBin\)/);
   assert.match(seg, /projectRisks\(cwd\)/);
   assert.match(seg, /checkSessionAsync/);

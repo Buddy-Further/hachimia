@@ -166,7 +166,6 @@ public final class NativeSettingsOverlay extends FrameLayout {
         if (factory != null) registerPaneFactory(catId, (ctx, t, h) -> factory.apply(h));
     }
     public boolean isOpen() { return opened; }
-    public String currentCategory() { return activeCat; }
 
     public static String resolveInitialCategory(String cat, boolean wideMode, String lastWideCat) {
         return isKnownCat(cat) ? cat : (wideMode ? (lastWideCat != null && isKnownCat(lastWideCat) ? lastWideCat : "general") : null);

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { CFG, HERE, PREFIX, log, tz } from "./config.mjs";
+import { CFG, PREFIX, log, tz } from "./config.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
 import { NEXT, rangeOf, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath } from "./files.mjs";
@@ -143,41 +143,8 @@ function officePrune() {
   } catch {}
 }
 
-// 一键安装：后台跑 pkg install libreoffice，前端轮询进度
-let officeInst = null;   // { running, line, rc, at }
-function officeInstall() {
-  if (officeInst && officeInst.running) return officeInst;
-  const pkg = path.join(process.env.CCAPP_BIN || HERE, "pkg.mjs");
-  officeInst = { running: true, line: "", rc: null, at: Date.now() };
-  const st = officeInst;
-  const c = spawn(process.execPath, [pkg, "install", "libreoffice"], { env: termEnv(), cwd: CFG.home, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  let tail = "";
-  const eat = (d) => {
-    tail = (tail + d.toString()).slice(-4000);
-    const lines = tail.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length) st.line = lines[lines.length - 1].slice(0, 200);
-  };
-  c.stdout.on("data", eat); c.stderr.on("data", eat);
-  c.on("error", (e) => { st.running = false; st.rc = -1; st.line = e.message; });
-  c.on("close", (code) => {
-    st.running = false; st.rc = code;
-    if (code === 0 && !officeHave()) st.rc = 1;
-    log(`[office] 安装 LibreOffice 结束 rc=${st.rc}：${st.line}`);
-  });
-  return st;
-}
-
-// ── 路由：/api/office/info /api/office/install /api/office/pdf ──
+// ── 路由：/api/office/pdf ──
 export async function routeOffice(req, res, u, p) {
-  // ── Office：LibreOffice 在不在、一键安装、转 PDF（结果按文件缓存）──
-  if (req.method === "GET" && p === "/api/office/info") {
-    return sendJson(res, 200, { have: officeHave(), can: !!PREFIX, install: officeInst });
-  }
-  if (req.method === "POST" && p === "/api/office/install") {
-    if (!PREFIX) return sendJson(res, 400, { error: "unsupported" });
-    if (officeHave()) return sendJson(res, 200, { have: true });
-    return sendJson(res, 200, { have: false, install: officeInstall() });
-  }
   if (p === "/api/office/pdf") {
     let rawPath;
     if (req.method === "GET") rawPath = u.searchParams.get("path");

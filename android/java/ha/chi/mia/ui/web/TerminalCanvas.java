@@ -18,7 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.IntConsumer;
 
 /** The terminal renderer has exactly one active binding. It cannot select a gateway route. */
 final class TerminalCanvas {
@@ -52,7 +51,6 @@ final class TerminalCanvas {
     private boolean ready;
     private int fontSize;
     private NativeTheme lastTheme;
-    private IntConsumer onFontSizeChange;
 
     TerminalCanvas(Context context, TerminalGatewayClient gateway, Handler ui, Listener listener) {
         this.listener = listener;
@@ -64,14 +62,6 @@ final class TerminalCanvas {
     ToolWebPane view() { return web; }
     boolean isReady() { return ready; }
     int fontSize() { return fontSize; }
-    void setOnFontSizeChange(IntConsumer listener) { this.onFontSizeChange = listener; }
-    void setFontSize(int size) {
-        int clamped = persistFontSize(web.getContext(), size);
-        boolean changed = clamped != fontSize;
-        fontSize = clamped;
-        if (ready) post(Map.of("type", "fontSize", "size", fontSize));
-        if (changed && onFontSizeChange != null) onFontSizeChange.accept(fontSize);
-    }
     void start(int background) { web.start(background); }
 
     void setActive(boolean active) {
@@ -146,7 +136,6 @@ final class TerminalCanvas {
             if (requested != null) {
                 int clamped = persistFontSize(web.getContext(), requested);
                 fontSize = clamped;
-                if (onFontSizeChange != null) onFontSizeChange.accept(clamped);
             }
             return;
         }

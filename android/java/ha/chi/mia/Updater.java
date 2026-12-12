@@ -315,7 +315,6 @@ final class Updater {
         return null;
     }
 
-    void set(JSONObject req) { set(req, "?"); }
     // 换渠道那条线程还在跑（可能在等用户确认降级）：自动更新别插进来，也不接第二次换渠道
     private final java.util.concurrent.atomic.AtomicBoolean switching = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -923,14 +922,14 @@ final class Updater {
         } catch (Exception e) { return false; }
     }
 
-    /** 工具包 Release 里的小文件：先 GitHub，连不上换镜像（有镜像线路时）。返回 true = 来自镜像 */
-    private static boolean fetchDevkitFile(String base, String name, byte[][] out) throws IOException { return fetchDevkitFile(base, name, out, 0); }
-    private static boolean fetchDevkitFile(String base, String name, byte[][] out, long deadline) throws IOException {
-        try { out[0] = Installer.httpGetSmall(base + name, deadline == 0 ? 0 : msLeft(deadline)); return false; }
+    /** 工具包 Release 里的小文件：先 GitHub，连不上换镜像（有镜像线路时） */
+    private static void fetchDevkitFile(String base, String name, byte[][] out) throws IOException { fetchDevkitFile(base, name, out, 0); }
+    private static void fetchDevkitFile(String base, String name, byte[][] out, long deadline) throws IOException {
+        try { out[0] = Installer.httpGetSmall(base + name, deadline == 0 ? 0 : msLeft(deadline)); }
         catch (IOException e) {
             String mirror = devkitMirror(base, name);
             if (mirror == null) throw e;
-            try { out[0] = Installer.httpGetSmall(mirror, deadline == 0 ? 0 : msLeft(deadline)); return true; }
+            try { out[0] = Installer.httpGetSmall(mirror, deadline == 0 ? 0 : msLeft(deadline)); }
             catch (IOException e2) { throw new IOException(Tr.t("GitHub 和镜像都连不上：") + e.getMessage()); }
         }
     }
@@ -1773,6 +1772,7 @@ final class Updater {
             boolean modular = new Installer(env, null).readModules() != null;
             JSONObject pin = devkitPin(ctx), lock;
             byte[] lockBytes = null;
+            boolean verifiedLock = false;
             if (pin != null && base.equals(pin.optString("base")) && pin.optJSONObject("gz") != null) lock = pin;
             else {
                 byte[][] got = new byte[1][];
@@ -1780,8 +1780,11 @@ final class Updater {
                 lockBytes = got[0];
                 lock = new JSONObject(new String(lockBytes, StandardCharsets.UTF_8));
                 // 整包重装同样要清单可信（审查 H3）：没签名的整包旧版，改装本 APK 钉的那版
-                if (!modular && !lockSigned(base, lockBytes) && pin != null && pin.optJSONObject("gz") != null) {
-                    base = pin.optString("base"); lock = pin; lockBytes = null;
+                if (!modular) {
+                    verifiedLock = lockSigned(base, lockBytes);
+                    if (!verifiedLock && pin != null && pin.optJSONObject("gz") != null) {
+                        base = pin.optString("base"); lock = pin; lockBytes = null;
+                    }
                 }
             }
             if (!ctx.getPackageName().equals(lock.optString("target")) || lock.optInt("compat", 1) != DEVKIT_COMPAT)
@@ -1797,7 +1800,7 @@ final class Updater {
             devkit.file = new File(env.files, gz.getString("file"));
             devkit.modules = null; devkit.modSha = null; devkit.moduleIds = null;
             if (modular) planModules(base);       // 模块化：按已装的块重装
-            if (devkit.modules == null && lock != pin && !lockSigned(base, lockBytes)) {
+            if (devkit.modules == null && lock != pin && !verifiedLock && !lockSigned(base, lockBytes)) {
                 dropDevkitPlan();   // 同 checkDevkit：没核实的地址别留着给后面的「更新」「重试」用（审查 A5）
                 return r.put("ok", false).put("message", Tr.f("{0} 的工具包清单没核实成（签名对不上或没取到）；过会儿再试", tagOf(base)));
             }

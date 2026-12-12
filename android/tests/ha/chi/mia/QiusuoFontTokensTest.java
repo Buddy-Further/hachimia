@@ -339,13 +339,12 @@ public final class QiusuoFontTokensTest {
         check(bridgeSrc.contains("case \"ic_file\" -> R.drawable.ic_file;"),
             "NativeHostBridge maps ic_file");
 
-        int idStop = NativeHostBridge.drawableId(null, "ic_stop");
         int idStopSolid = NativeHostBridge.drawableId(null, "ic_stop_solid");
         int idFile = NativeHostBridge.drawableId(null, "ic_file");
-        check(idStop != 0 && idStopSolid != 0 && idFile != 0,
-            "ic_stop, ic_stop_solid, ic_file resolve to non-zero drawable IDs");
-        check(idStop != idStopSolid && idStop != idFile && idStopSolid != idFile,
-            "ic_stop, ic_stop_solid, ic_file resolve to distinct drawable IDs");
+        check(idStopSolid != 0 && idFile != 0,
+            "ic_stop_solid, ic_file resolve to non-zero drawable IDs");
+        check(idStopSolid != idFile,
+            "ic_stop_solid, ic_file resolve to distinct drawable IDs");
     }
 
     private static void testMathPreviewDialogUsesUiTypefaceAndZeroAnim() throws IOException {

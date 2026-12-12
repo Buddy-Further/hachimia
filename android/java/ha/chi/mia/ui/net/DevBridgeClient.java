@@ -17,11 +17,8 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Collections;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * 本机网关签名与凭证校验客户端：
@@ -48,26 +45,16 @@ public final class DevBridgeClient {
 
     public record FetchResult(boolean ok, int statusCode, String body, String endpoint, String error) {}
 
-    public record ResponseWithHeaders(
-        boolean ok, int statusCode, String body, Map<String, String> headers, String endpoint, String error
-    ) {}
-
-    public record BytesResult(
-        boolean ok, int statusCode, byte[] bytes, String contentType, Map<String, String> headers, String endpoint, String error
-    ) {}
-
     public record SessionsResult(boolean ok, SessionSummary.Page page, String endpoint, String error) {}
 
     private record RawAttempt(
-        boolean ok, int statusCode, byte[] bytes, String contentType, Map<String, String> headers,
-        String endpoint, String error, boolean readTimeout, boolean uncertainOutcome, boolean nonRetryable
+        boolean ok, int statusCode, byte[] bytes, String endpoint, String error,
+        boolean readTimeout, boolean uncertainOutcome, boolean nonRetryable
     ) {
         static RawAttempt fail(int statusCode, String error, boolean readTimeout, boolean uncertainOutcome, boolean nonRetryable) {
-            return new RawAttempt(false, statusCode, EMPTY_BYTES, "", Map.of(), DevBridgeClient.endpoint(), error, readTimeout, uncertainOutcome, nonRetryable);
+            return new RawAttempt(false, statusCode, EMPTY_BYTES, DevBridgeClient.endpoint(), error, readTimeout, uncertainOutcome, nonRetryable);
         }
         FetchResult toFetchResult() { return new FetchResult(ok, statusCode, utf8Body(), endpoint, error); }
-        ResponseWithHeaders toResponseWithHeaders() { return new ResponseWithHeaders(ok, statusCode, utf8Body(), headers, endpoint, error); }
-        BytesResult toBytesResult() { return new BytesResult(ok, statusCode, bytes, contentType, headers, endpoint, error); }
         private String utf8Body() { return bytes.length == 0 ? "" : new String(bytes, StandardCharsets.UTF_8); }
     }
 
@@ -109,10 +96,6 @@ public final class DevBridgeClient {
         return requestWithAutoRefresh(ctx, "GET", path, null, null, readTimeoutMs);
     }
 
-    public static BytesResult getBytesWithAutoRefresh(Context ctx, String path, int readTimeoutMs) {
-        return executeWithAutoRefresh(ctx, "GET", path, null, null, null, readTimeoutMs).toBytesResult();
-    }
-
     public static FetchResult postJsonWithAutoRefresh(Context ctx, String path, Map<String, Object> payload, int timeoutMs) {
         return requestWithAutoRefresh(ctx, "POST", path, jsonBytes(payload), JSON_CT, timeoutMs);
     }
@@ -150,13 +133,6 @@ public final class DevBridgeClient {
         Map<String, String> extraHeaders, int readTimeoutMs
     ) {
         return executeWithAutoRefresh(ctx, method, path, body, contentType, extraHeaders, readTimeoutMs).toFetchResult();
-    }
-
-    public static ResponseWithHeaders requestWithHeadersDetailed(
-        Context ctx, String method, String path, byte[] body, String contentType,
-        Map<String, String> extraHeaders, int readTimeoutMs
-    ) {
-        return executeWithAutoRefresh(ctx, method, path, body, contentType, extraHeaders, readTimeoutMs).toResponseWithHeaders();
     }
 
     /**
@@ -325,15 +301,13 @@ public final class DevBridgeClient {
     private static RawAttempt readHttpResponse(HttpURLConnection conn, String path) throws IOException {
         int code = conn.getResponseCode();
         boolean okCode = code >= 200 && code < 300;
-        String respCt = conn.getContentType();
-        Map<String, String> headers = extractResponseHeaders(conn);
         InputStream stream = okCode ? conn.getInputStream() : conn.getErrorStream();
         byte[] respBytes = readBytesBounded(stream, okCode ? maxResponseBytesForPath(path) : MAX_ERROR_RESPONSE_BYTES);
         if (okCode) {
-            return new RawAttempt(true, code, respBytes, respCt == null ? "" : respCt, headers, endpoint(), null, false, false, false);
+            return new RawAttempt(true, code, respBytes, endpoint(), null, false, false, false);
         }
         String errBody = respBytes.length == 0 ? "" : new String(respBytes, StandardCharsets.UTF_8);
-        return new RawAttempt(false, code, respBytes, respCt == null ? "" : respCt, headers, endpoint(), extractErrorMessage(errBody, code), false, false, false);
+        return new RawAttempt(false, code, respBytes, endpoint(), extractErrorMessage(errBody, code), false, false, false);
     }
 
     public static boolean isReservedHeader(String name) {
@@ -359,25 +333,6 @@ public final class DevBridgeClient {
             if (isReservedHeader(k)) continue;
             conn.setRequestProperty(k, v);
         }
-    }
-
-    private static Map<String, String> extractResponseHeaders(HttpURLConnection conn) {
-        Map<String, List<String>> raw = conn.getHeaderFields();
-        if (raw == null || raw.isEmpty()) return Map.of();
-        Map<String, String> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (Map.Entry<String, List<String>> e : raw.entrySet()) {
-            String key = e.getKey();
-            List<String> vals = e.getValue();
-            if (key == null || key.isEmpty() || vals == null || vals.isEmpty()) continue;
-            StringBuilder sb = new StringBuilder();
-            for (String v : vals) {
-                if (v == null) continue;
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(v);
-            }
-            if (sb.length() > 0) out.put(key, sb.toString());
-        }
-        return Collections.unmodifiableMap(out);
     }
 
     private static byte[] jsonBytes(Map<String, Object> payload) {

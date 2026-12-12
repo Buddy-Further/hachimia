@@ -13,17 +13,14 @@ public final class CodeEdgeMetricsCacheTest {
     }
 
     public static void main(String[] args) {
-        // 1. 三态字距准入判定
-        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_OFF, 0f), "OFF accepts 0f");
-        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_OFF, -0.0f), "OFF accepts -0.0f");
-        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_OFF, 0.01f), "OFF rejects 0.01f");
-        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_OFF, -0.01f), "OFF rejects -0.01f");
-        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_VERIFY, 0.01f), "VERIFY accepts 0.01f");
-        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_ON, 0.01f), "ON accepts 0.01f");
-        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_ON, -0.02f), "ON accepts -0.02f");
-        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_ON, Float.NaN), "ON rejects NaN");
-        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_ON, Float.POSITIVE_INFINITY), "ON rejects +Inf");
-        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(CodeEdgeMetricsCache.LETTER_SP_MODE_VERIFY, Float.NEGATIVE_INFINITY), "VERIFY rejects -Inf");
+        // 1. 字距准入判定（仅有限浮点字距）
+        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(0f), "accepts 0f");
+        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(-0.0f), "accepts -0.0f");
+        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(0.01f), "accepts 0.01f");
+        check(CodeEdgeMetricsCache.isEligibleLetterSpacing(-0.02f), "accepts -0.02f");
+        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(Float.NaN), "rejects NaN");
+        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(Float.POSITIVE_INFINITY), "rejects +Inf");
+        check(!CodeEdgeMetricsCache.isEligibleLetterSpacing(Float.NEGATIVE_INFINITY), "rejects -Inf");
 
         // 2. 负零归一化
         check(Float.floatToRawIntBits(CodeEdgeMetricsCache.normalizeZero(-0.0f)) == Float.floatToRawIntBits(0.0f), "-0.0f normalized to +0.0f");
@@ -82,22 +79,6 @@ public final class CodeEdgeMetricsCacheTest {
         for (int i = 0; i < chaosEdgeChars.length; i++) tbl.put(chaosEdgeChars[i], 20.0f + i);
         for (int i = 0; i < chaosEdgeChars.length; i++) {
             check(Math.abs(tbl.get(chaosEdgeChars[i]) - (20.0f + i)) < 1e-6f, "no slot collision for '" + chaosEdgeChars[i] + "'");
-        }
-
-        // 5. 模式开关与统计复位
-        int origMode = CodeEdgeMetricsCache.getLetterSpacingMode();
-        try {
-            CodeEdgeMetricsCache.setLetterSpacingMode(CodeEdgeMetricsCache.LETTER_SP_MODE_OFF);
-            check("OFF".equals(CodeEdgeMetricsCache.modeName(CodeEdgeMetricsCache.getLetterSpacingMode())), "mode OFF");
-            CodeEdgeMetricsCache.setLetterSpacingMode(CodeEdgeMetricsCache.LETTER_SP_MODE_VERIFY);
-            check("VERIFY".equals(CodeEdgeMetricsCache.modeName(CodeEdgeMetricsCache.getLetterSpacingMode())), "mode VERIFY");
-            CodeEdgeMetricsCache.setLetterSpacingMode(CodeEdgeMetricsCache.LETTER_SP_MODE_ON);
-            check("ON".equals(CodeEdgeMetricsCache.modeName(CodeEdgeMetricsCache.getLetterSpacingMode())), "mode ON");
-            CodeEdgeMetricsCache.resetStats();
-            CodeEdgeMetricsCache.StatsSnapshot st = CodeEdgeMetricsCache.statsSnapshot();
-            check(st.calls() == 0 && st.nativeMeasures() == 0 && st.verifyMismatches() == 0, "resetStats zeros snapshot");
-        } finally {
-            CodeEdgeMetricsCache.setLetterSpacingMode(origMode);
         }
 
         System.out.println("PASS CodeEdgeMetricsCacheTest (" + passed + " assertions)");

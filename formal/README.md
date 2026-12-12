@@ -1,8 +1,8 @@
 # Hachimia Formal Verification Suite (`formal/`)
 
-> **English Overview** — Machine-checked formal verification suite for Hachimia's security boundaries, gateway protocols, scheduler arithmetic, and Android native state machines, written in **Lean 4.36.0** using **pure core `Init` only** (zero Mathlib, zero external packages). Across **8 models (15,254 lines)**, **391 kernel-checked theorems** (**358** public top-level theorems + **33** `private` helper theorems, **0 `sorry`**, **0 custom axioms**) prove positive safety/liveness invariants, construct **68 machine-checked counterexample theorems** exposing real defects reproduced on Node.js / JVM, and verify **72 fixed-model theorems** backed by automated Node & Java regression suites.
+> **English Overview** — Machine-checked formal verification suite for Hachimia's security boundaries, gateway protocols, scheduler arithmetic, and Android native state machines, written in **Lean 4.36.0** using **pure core `Init` only** (zero Mathlib, zero external packages). Across **7 models (13,030 lines)**, **325 kernel-checked theorems** (**304** public top-level theorems + **21** `private` helper theorems, **0 `sorry`**, **0 custom axioms**) prove positive safety/liveness invariants, construct **62 machine-checked counterexample theorems** exposing real defects reproduced on Node.js / JVM, and verify **64 fixed-model theorems** backed by automated Node & Java regression suites.
 
-**中文定位**：本目录沉淀 Hachimia 在鉴权防线、文件系统路径隔离、SSE 事件总线与重放背压、任务队列与状态修复、定时调度器、Android 聊天分页滑窗、权限作用域追踪以及隔离 WebView Surface 策略等 8 大核心模块上的 **Lean 4.36.0** 形式化模型与机器证明。所有模型均采用「真实生产代码 1-to-1 建模 → 机器证明正向不变量 → 机器反例精准定位真实漏洞 → 修复版通用证明 + Node/Java 自动化回归」四步闭环。
+**中文定位**：本目录沉淀 Hachimia 在鉴权防线、文件系统路径隔离、SSE 事件总线与重放背压、任务队列与状态修复、定时调度器、Android 聊天分页滑窗以及权限作用域追踪等 7 大核心模块上的 **Lean 4.36.0** 形式化模型与机器证明。所有模型均采用「真实生产代码 1-to-1 建模 → 机器证明正向不变量 → 机器反例精准定位真实漏洞 → 修复版通用证明 + Node/Java 自动化回归」四步闭环。
 
 - 相关工程复盘与红队模式总览：[正确性工程、红队复盘与形式化验证闭环](../docs/engineering/correctness-and-redteam.md)
 - 项目安全边界与信任假设：[SECURITY.md](../SECURITY.md)
@@ -20,7 +20,7 @@
 sh formal/verify.sh
 ```
 
-[verify.sh](./verify.sh) 会逐一用 `lean` 编译检查 `formal/*.lean` 中的全部 8 个模型，输出每条 `#print axioms` 审计结果，并在发现任意编译错误、警告或 `sorryAx` 时立刻以非零退出码终止。
+[verify.sh](./verify.sh) 会逐一用 `lean` 编译检查 `formal/*.lean` 中的全部 7 个模型，输出每条 `#print axioms` 审计结果，并在发现任意编译错误、警告或 `sorryAx` 时立刻以非零退出码终止。
 
 ### 2. 校验单个模型
 
@@ -35,7 +35,7 @@ lean formal/PathGuard.lean
 # 后端 4 份 Lean 4 专项回归套件（23 个测试用例，须通过 test.mjs 隔离临时目录运行）
 node scripts/test.mjs lean4
 
-# Android 纯 JVM 回归测试（含 PageWindowReducer / PermModeScopeTracker / SurfacePolicies 契约）
+# Android 纯 JVM 回归测试（含 PageWindowReducer / PermModeScopeTracker 契约）
 sh scripts/java-tests.sh
 ```
 
@@ -49,17 +49,17 @@ sh scripts/java-tests.sh
 |---|---:|---|
 | 校验工具链 | **Lean 4.36.0** | `aarch64-unknown-linux-gnu` Release 内核实测全绿 |
 | 外部依赖 | **0（纯 `Init`）** | 零 `import`、零 Mathlib、零第三方包，单文件独立编译 |
-| 模型文件数 | **8** | 后端网关 5 个 + Android 原生模型 3 个 |
-| 总代码行数 | **15,254** | 含 1-to-1 生产代码行号映射、模型定义、证明与公理审计 |
-| 定理总数（`theorem`） | **391** | **358** 条公开顶层定理 + **33** 条 `private theorem` 辅助引理（0 条 `lemma`） |
-| 反例定理数 | **68** | 逐一在 Lean 内核中构造具体见证并经 Node.js / JVM 独立复现 |
-| 修复验证定理数 | **72** | 在修复版转换/策略模型上证明对任意可达状态/输入的通用安全或活性 |
-| `#print axioms` 审计条数 | **243** | 仅允许标准内核公理 `propext` / `Classical.choice` / `Quot.sound`（或无公理） |
+| 模型文件数 | **7** | 后端网关 5 个 + Android 原生模型 2 个 |
+| 总代码行数 | **13,030** | 含 1-to-1 生产代码行号映射、模型定义、证明与公理审计 |
+| 定理总数（`theorem`） | **325** | **304** 条公开顶层定理 + **21** 条 `private theorem` 辅助引理（0 条 `lemma`） |
+| 反例定理数 | **62** | 逐一在 Lean 内核中构造具体见证并经 Node.js / JVM 独立复现 |
+| 修复验证定理数 | **64** | 在修复版转换/策略模型上证明对任意可达状态/输入的通用安全或活性 |
+| `#print axioms` 审计条数 | **203** | 仅允许标准内核公理 `propext` / `Classical.choice` / `Quot.sound`（或无公理） |
 | `sorry` / `sorryAx` / 自定义 `axiom` | **0** | 强制门禁零容忍 |
 
 ---
 
-## 8-Model Index / 8 大形式化模型完整索引表
+## 7-Model Index / 7 大形式化模型完整索引表
 
 > 注：表中「定理数」记为 `总计 (公开 + 私有)`；「已落地回归」区分已完成生产修复并入自动化测试的套件，以及作为契约/后续加固蓝图的模块。
 
@@ -72,7 +72,6 @@ sh scripts/java-tests.sh
 | [Sched.lean](./Sched.lean) | 2,028 | 36 (36+0) | [sched.mjs](../gateway/gw/sched.mjs)（及 Android 闹钟契约） | 11 条反例：`counterexample_endHook_swallows_due_periodic_run`（上一轮收尾吞掉已到点周期任务）、`counterexample_endHook_kills_future_and_rescheduled_once`（手动跑/改期中的 `once` 被旧收尾永久关停）、`counterexample_tick_allows_concurrent_same_task_double_run`（同任务并发叠跑）、`counterexample_pause_skip_binds_stale_nextAt`、`counterexample_cron_null_on_leap_year_dst_fallback` & `counterexample_cron_null_on_leap_day_feb29` & `counterexample_cron_double_fires_on_dst_fallback`（闰年/2月29日/夏令时回拨缺陷）、`counterexample_pushNext_ignores_persisted_retries`（漏报持久化重试致取消系统闹钟）、`counterexample_restoreRetries_32bit_timeout_overflow`（>24.85 天 32-bit `setTimeout` 溢出）、`counterexample_startup_rollback_pulls_nextAt_backward`（NTP 回拨重排拉回今天重跑）、`counterexample_clean_invalid_dates`（接受 `2026-99-99` / `2099-02-31`） | 9 条：`fixed_endHook_preserves_periodic_nextAt`、`fixed_endHook_preserves_future_once`、`fixed_tick_no_concurrent_same_task`、`fixed_pause_skip_binds_exact_nextAt`、`fixed_cron_strictly_gt_from`、`fixed_cron_resolves_dst_and_leap_day`、`fixed_pushNextAt_covers_tasks_and_retries`、`fixed_retry_never_overflows_setTimeout`、`fixed_startup_never_pulls_before_lastFiredAt` | [lean4-p0p1-sched.test.mjs](../gateway/tests/lean4-p0p1-sched.test.mjs)、[lean4-p2-fixes.test.mjs](../gateway/tests/lean4-p2-fixes.test.mjs) |
 | [PageWindowReducer.lean](./PageWindowReducer.lean) | 2,081 | 74 (74+0) | [PageWindowReducer.java](../android/java/ha/chi/mia/ui/model/PageWindowReducer.java)、[BlockReducer.java](../android/java/ha/chi/mia/ui/model/BlockReducer.java)、[ChatState.java](../android/java/ha/chi/mia/ui/model/ChatState.java) | 10 条反例：`counterexample_1a_noncontiguous_append_splices_and_clobbers_cursor` & `counterexample_1b_two_step_silent_gap_erasure`（非连续续页强行拼接并抹除缺口信号）、`counterexample_2_compound_cursor_append_mislabels_slice`（复合游标 `4096:120` 续页错标 `4096:0` 致顶裁丢块）、`counterexample_3_refreshTailPage_gap_leaks_live_and_breaks_conservation`（断层路径泄漏 `live:*` 僵尸块破坏计数守恒）、`counterexample_4a_trimPagesFromTop_overdrops_kept_page` & `counterexample_4b_trimBottom_and_resetLive_drift`、`counterexample_5_refreshTailPage_single_page_cursor_mismatch`、`counterexample_6_cursorsContiguous_false_positives`、`counterexample_7_trimPagesFromTop_zero_slice_fabricates_hasMoreOlder`、`counterexample_8_stale_blocksSeq_and_prepend_dup` | 14 条：`fixed_cursorsContiguous_empty_false`、`fixed_cursorsContiguous_sound`、`fixed_appendNewerPage_noncontiguous_noop`、`trimPagesFromTopFixed_conserves_count`、`fixed_appendNewerPage_preserves_invariants`、`fixed_appendNewerPage_compound_cursor_preserved`、`fixed_refreshTailPage_gap_clean`、`fixed_refreshTailPage_conserves_count_all_paths`、`fixed_refreshTailPage_single_page_head_cursor_sync`、`fixed_trimPagesFromTop_zero_drop_preserves_hasMoreOlder` | [NativeBlockCodecTest.java](../android/tests/ha/chi/mia/NativeBlockCodecTest.java)（含 `PageWindow-CE1..CE3` 回归） |
 | [PermModeScopeTracker.lean](./PermModeScopeTracker.lean) | 896 | 20 (20+0) | [PermModeScopeTracker.java](../android/java/ha/chi/mia/ui/model/PermModeScopeTracker.java) | 4 条反例：`counterexample_stale_snapshot_corrupts_pending_sync`（本地切全局期间旧 `StateSnapshot` 提前清除同步压制，导致受限 `sched` 轮次被错显为 `bypassPermissions`）、`counterexample_reselect_confirmed_global_leaves_session_override`（重复选择已确认全局模式被跳过导致残留会话覆写）、`counterexample_empty_local_global_wipes_caches`（空白入参误清空作用域缓存）、`counterexample_hello_full_reset_retains_runIdToSid`（`fullReset` 漏清 `runIdToSid` 致已死 run 复活） | 3 条：`fixed_stale_snapshots_are_noop`、`fixed_recovers_after_k_stale_snapshots`、`fixed_empty_local_global_is_noop` | [P2NativeChatAndDrawerTest.java](../android/tests/ha/chi/mia/P2NativeChatAndDrawerTest.java)（含 `PermMode-CX1..CX4` 全量回归） |
-| [SurfacePolicies.lean](./SurfacePolicies.lean) | 2,224 | 66 (54+12) | [SurfaceRoutePolicy.java](../android/java/ha/chi/mia/ui/model/SurfaceRoutePolicy.java)、[SurfaceCachePolicy.java](../android/java/ha/chi/mia/ui/model/SurfaceCachePolicy.java) | 6 条反例（经独立 Java 17 字节码复现，部分作为后续安全纵深加固蓝图）：`counterexample_1_resolveWebAsset_double_slash_bypass`（`//index.html` 绕过单斜杠拒绝表）、`counterexample_2_tab_whatwg_traversal_bypass`（WHATWG URL 忽略 Tab 致 `.\t.` 绕过路径遍历检查）、`counterexample_3_detectFontMime_short_buffer_oob`（短数组 + `len=4` 越界异常）、`counterexample_4_immutable_bare_dir_and_dotfile_inconsistency`、`counterexample_5_parseReadyPingSeq_path_and_dup_hpp`、`counterexample_6_mimeForPath_fragment_spoof_and_stripQuery_null` | 8 条：`fixed_unsafe_blocks_whatwg_tab_nl_and_ctl`、`fixed_api_immune_to_whatwg_tab_bypass`、`fixed_resolveWebAsset_strictly_relative_and_safe`、`fixed_detectFontMime_total_and_agrees`、`fixed_immutable_rejects_bare_dirs_dotfiles_and_tabs`、`fixed_immutable_universally_blocks_dotfiles_and_double_slash`、`fixed_parseReadyPingSeq_sound`、`fixed_mimeForPath_fragment_invariant` | [SurfaceRoutePolicyTest.java](../android/tests/ha/chi/mia/ui/model/SurfaceRoutePolicyTest.java)（正向策略、热待机与握手状态机契约回归） |
 
 ---
 
@@ -80,8 +79,8 @@ sh scripts/java-tests.sh
 
 本套件不是学术玩具，而是面向真实 Android + Node.js 生产代码的工程验证资产，严格遵守以下 5 条铁律：
 
-1. **纯 `Init` 零外部依赖**：全部 8 个文件均不引入 Mathlib 或任何第三方 Lake 依赖，使用 `List Char`、Hinnant 格里高利历双射、参数化 `CryptoOps` 与可验证有限文件系统表 `TableFS` 构建完全在 Lean 4 内核中规约的模型，确保在移动设备 ARM64 容器内也能直接用单二进制 `lean` 完成全量校验。
-2. **零 `sorryAx`、零自定义公理**：每个模型末尾都包含完整的 `#print axioms` 审计段（全套共 243 条）；`verify.sh` 明确拦截任何 `sorryAx`，并确保所有定理仅依赖 Lean 4 内核自带标准公理（`propext`、`Classical.choice`、`Quot.sound`）或不依赖任何公理。
+1. **纯 `Init` 零外部依赖**：全部 7 个文件均不引入 Mathlib 或任何第三方 Lake 依赖，使用 `List Char`、Hinnant 格里高利历双射、参数化 `CryptoOps` 与可验证有限文件系统表 `TableFS` 构建完全在 Lean 4 内核中规约的模型，确保在移动设备 ARM64 容器内也能直接用单二进制 `lean` 完成全量校验。
+2. **零 `sorryAx`、零自定义公理**：每个模型末尾都包含完整的 `#print axioms` 审计段（全套共 203 条）；`verify.sh` 明确拦截任何 `sorryAx`，并确保所有定理仅依赖 Lean 4 内核自带标准公理（`propext`、`Classical.choice`、`Quot.sound`）或不依赖任何公理。
 3. **先 1-to-1 忠实建模真实代码，再谈修复**：每个模型的 Section 1/2 严格按生产源码行号 1-to-1 建模当前实现（包括 Java `null` vs `""` 的 `Option String` 区分、Node.js 32-bit `TIMEOUT_MAX = 2^31 - 1` 溢出语义、POSIX `lstat`/`stat`/`realpath`/`(st_dev, st_ino)` 绑定挂载与悬空软链），绝不在建模阶段“悄悄修掉原代码里的坑”。
 4. **反例必须双证：内核证明 + 实机/运行时复现**：每条反例定理不仅在 Lean 4 内核中给出机器检查的构造性见证，且在对应的真实 Node.js 网关模块或 Java 17 字节码上独立复现，区分 P0/P1 真实可达缺陷与防御纵深缺口（defensive gap）。
 5. **修复必须闭环：通用不变量证明 + 自动化回归**：修复版模型证明的不是“某一个反例不成立”，而是对**任意可达状态、任意合法文件系统、任意时间序列**成立的通用安全/活性不变量（如 `fixed_sigOk_unconditional_replay_immunity`、`fixed_eliminates_all_counterexamples`、`fixed_recovers_after_k_stale_snapshots`），并将对应场景固化进 `gateway/tests/lean4-*.test.mjs` 与 `android/tests/`，确保后续迭代永不回退。
@@ -95,4 +94,4 @@ sh scripts/java-tests.sh
 - **密码学原语抽象**：[AccessAuth.lean](./AccessAuth.lean) 将 `sha256` / `hmac` 抽象为满足单射/抗碰撞假设的 `CryptoOps` 参数（通用定理对任意满足该假设的实现成立，未在 Lean 内重新形式化 SHA-256 比特级实现）。
 - **有界缓存抽象**：[PermModeScopeTracker.lean](./PermModeScopeTracker.lean) 将 128 项 LRU `BoundedScopeMap` 抽象为无界偏函数 `SMap`（LRU 淘汰行为由 Java 单测覆盖）。
 - **并发与底层 I/O**：模型覆盖单线程事件循环交错（Node.js 异步 `await` 切点、重入回调、Android 主线程/后台快照交错）与 POSIX 文件系统元语义，不替代 OS 内核、JVM 垃圾回收或磁盘掉电原子性的硬件级验证。
-- **未合入加固项透明区分**：针对 [SurfacePolicies.lean](./SurfacePolicies.lean) 暴露的 6 项边缘防御缺口（如双斜杠 `//`、WHATWG Tab 规范化、`detectFontMimeFromHeader` 短数组保护）以及 [AccessAuth.lean](./AccessAuth.lean) / [PathGuard.lean](./PathGuard.lean) 中的部分纵深加固项，修复模型与通用证明已完整就绪，作为后续安全演进的机器校验基线。
+- **未合入加固项透明区分**：针对 [AccessAuth.lean](./AccessAuth.lean) / [PathGuard.lean](./PathGuard.lean) 中的部分纵深加固项，修复模型与通用证明已完整就绪，作为后续安全演进的机器校验基线。

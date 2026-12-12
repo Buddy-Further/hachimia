@@ -80,12 +80,6 @@ final class ChaosBlackbox {
         this.onCircuitTrip = onCircuitTrip;
     }
 
-    static File sandboxDir(Context ctx) {
-        File dir = new File(ctx.getApplicationContext().getCacheDir(), SANDBOX_NAME);
-        if (!dir.exists()) dir.mkdirs();
-        return dir;
-    }
-
     static void cleanSandbox(Context ctx) {
         if (ctx == null) return;
         File dir = new File(ctx.getApplicationContext().getCacheDir(), SANDBOX_NAME);
@@ -203,13 +197,6 @@ final class ChaosBlackbox {
     float peakTempC() { return peakTempC; }
     String tripReason() { return tripReason; }
     boolean isTripped() { return !tripReason.isEmpty(); }
-
-    void notifyTrimMemory(int level) {
-        if (!running.get()) return;
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            trip("收到系统 TRIM_MEMORY_RUNNING_CRITICAL (level=" + level + ")");
-        }
-    }
 
     void stopClean() {
         if (!running.compareAndSet(true, false)) return;

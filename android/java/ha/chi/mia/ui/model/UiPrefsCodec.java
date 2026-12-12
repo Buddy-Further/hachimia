@@ -24,13 +24,12 @@ public final class UiPrefsCodec {
     public static final List<String> DEFAULT_TOPBAR_ORDER = List.of("files", "term", "web", "palette", "new");
 
     public static final Set<String> ALLOWED_PREF_KEYS = Set.of(
-        "ccapp.theme", "cc.ui", "ccapp.lang", "cc.profile", "cc.navPins", "cc.navPinsV2",
-        "ccapp.uifont", "ccapp.readfont", "ccapp.ufonts", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
-        "cc.motion", "cc.enterKey", "cc.tbOpen", "cc.navMore", "cc.sessFold", "cc.sideFold",
-        "cc.qbWarn", "cc.qbLast", "cc.qbWarned", "cc.cmdScope", "cc.bootAck", "cc.lastRead",
+        "ccapp.theme", "cc.ui", "ccapp.lang", "cc.profile",
+        "ccapp.uifont", "ccapp.readfont", "ccapp.ufonts", "ccapp.fs",
+        "cc.motion", "cc.enterKey", "cc.sessFold",
+        "cc.qbWarn", "cc.qbWarned", "cc.cmdScope", "cc.bootAck",
         "cc_lay_fold", "cc_lay_fold_seen", "cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode",
-        "cc.ext.gh", "cc.us.warn", "ccapp.navPins", "ccapp.wall", "cc.wall",
-        "cc.arc.fmt", "cc.term.font", "cc.pvDevtools"
+        "cc.ext.gh", "cc.us.warn", "ccapp.navPins", "ccapp.wall"
     );
 
     private UiPrefsCodec() {}

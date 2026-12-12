@@ -21,7 +21,7 @@ import java.util.Locale;
 
 /** 输入区底部无框元信息条（#hint-row 风格：工作区胶囊 · 模型与思考强度 · 额度 · 权限模式 · 运行耗时）。 */
 final class ComposerMetaBar extends ViewGroup {
-    private static final int MAX_ITEMS = 11;
+    private static final int MAX_ITEMS = 9;
 
     private NativeTheme theme;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -30,8 +30,6 @@ final class ComposerMetaBar extends ViewGroup {
     private final TextView projectLabel;
     private final TextView sep1;
     private final TextView modelLabel;
-    private final TextView sep2;
-    private final TextView quotaLabel;
     private final TextView sep3;
     private final LinearLayout permBtn;
     private final ImageView permWarnIcon;
@@ -63,8 +61,6 @@ final class ComposerMetaBar extends ViewGroup {
 
     private NativeTheme lastTheme;
     private String lastAppliedPerm = "";
-    private boolean lastQuotaWarn;
-    private boolean lastQuotaHasData;
     private boolean permStyleInit;
 
     private final Runnable timerTick = new Runnable() {
@@ -102,17 +98,6 @@ final class ComposerMetaBar extends ViewGroup {
         modelLabel.setMaxWidth(theme.dp(220));
         modelLabel.setOnClickListener(v -> ComposerPopups.showModelPicker(ctx, this.theme, modelLabel, modelInfo, quotaBrief, callbacks));
         addView(modelLabel);
-
-        sep2 = ComposerMetaPillHelper.makeSep(ctx, theme);
-        sep2.setVisibility(GONE);
-        addView(sep2);
-
-        quotaLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 12f);
-        quotaLabel.setVisibility(GONE);
-        quotaLabel.setOnClickListener(v -> {
-            if (callbacks != null) callbacks.onOpenQuotaHint();
-        });
-        addView(quotaLabel);
 
         sep3 = ComposerMetaPillHelper.makeSep(ctx, theme);
         addView(sep3);
@@ -277,9 +262,6 @@ final class ComposerMetaBar extends ViewGroup {
         }
         if (quota != null) {
             this.quotaBrief = quota;
-            ComposerMetaPillHelper.setVis(quotaLabel, GONE);
-            ComposerMetaPillHelper.setVis(sep2, GONE);
-            lastQuotaHasData = false; lastQuotaWarn = false;
         }
     }
 
@@ -296,7 +278,7 @@ final class ComposerMetaBar extends ViewGroup {
         this.theme = nextTheme;
         this.lastTheme = nextTheme;
         ComposerMetaPillHelper.applyBasePillTheme(theme, projectIcon, projectLabel, modelLabel,
-            quotaLabel, runTimerLabel, permLabel, quotaBrief.warn(), sep1, sep2, sep3, sep4, sep5);
+            runTimerLabel, permLabel, sep1, sep3, sep4, sep5);
         ComposerMetaPillHelper.updateModelLabel(modelLabel, modelInfo, theme, fallbackModel);
         draftRecoveryLabel.setTextColor(theme.tokens.accent);
         draftRecoveryLabel.setTypeface(theme.uiTypeface);

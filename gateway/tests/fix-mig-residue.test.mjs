@@ -74,13 +74,7 @@ test("R-03 notice/claude-verified 的 SITE 与运行时取数地址一致（raw.
   assert.match(pub, /GitHub raw/);
 });
 
-// ── R-04/R-05/R-06 网关报错文案 + 新词典键 ──
-test("R-04 sealBlockMessage 写 hachimia（旧键退役，新键进词典）", () => {
-  assert.match(read("gateway/gw/seal.mjs"), /hachimia 不加载它们/);
-  assert.doesNotMatch(read("gateway/gw/seal.mjs"), /cccodroid 不加载它们/);
-  assert.match(read("gateway/web/lang-en.js"), /hachimia 不加载它们/);
-});
-
+// ── R-06 网关报错文案 + 新词典键 ──
 test("R-06 会话包导入报错写 hachimia，格式标识 cccodroid-sessions 保持不变", () => {
   const s = read("gateway/gw/sessionops.mjs");
   assert.match(s, /tz\("不是 hachimia 会话包"\)/);
@@ -132,8 +126,9 @@ test("R-12 Issue 模板问 hachimia 版本", () => {
 test("R-13 ship.mjs 部署目标明确停用", () => {
   const ship = read("scripts/ship.mjs");
   assert.match(ship, /已停用/);
-  const siteBody = ship.slice(ship.indexOf("async site()"), ship.indexOf("async site()") + 3000);
-  assert.ok(siteBody.indexOf("已停用") < siteBody.indexOf("systemctl start"), "停用守卫必须在 systemctl 调用之前");
+  const siteBody = ship.slice(ship.indexOf("async site()"), ship.indexOf("async site()") + 1000);
+  assert.match(siteBody, /已停用/);
+  assert.doesNotMatch(siteBody, /systemctl start/, "已停用的 site() 不应再留旧 VPS 部署代码");
 });
 
 // ── C-01 孤儿键 ──
@@ -169,7 +164,6 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/gw/access.mjs", /hachimia 里只有界面专用地址可以/],
     ["gateway/gw/access.mjs", /hachimia 里 Cookie 不用令牌本身/],
     ["gateway/gw/config.mjs", /前缀布局（hachimia）/],
-    ["gateway/gw/config.mjs", /hachimia：给 claude 预加载的小库/],
     ["gateway/gw/edition.mjs", /开发版（hachimia-dev）/],
     ["gateway/gw/gitsafe.mjs", /只管 hachimia 自己的 HOME/],
     ["gateway/gw/devside.mjs", /hachimia 由 App 进程做/],
@@ -181,7 +175,6 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/gw/usage.mjs", /不是 hachimia 布局/],
     ["gateway/gw/claude.mjs", /hachimia：用 \$PREFIX\/tmp/],
     ["gateway/gw/claude.mjs", /只在 hachimia 做：开发端换网关/],
-    ["gateway/gw/seal.mjs", /hachimia 不加载它们/],
     ["android/java/ha/chi/mia/MainActivity.java", /忽略外来的内部动作 /],
     ["android/java/ha/chi/mia/Mark.java", /hachimia 的标识：三道套在一起的 c/],
     ["android/java/ha/chi/mia/ShizukuSetup.java", /由 hachimia 代劳/],
@@ -211,7 +204,6 @@ test("C-03 install-claude.sh 已删；测试临时目录名前缀改成 hachimia
   assert.doesNotMatch(read("scripts/test.mjs"), /cccodroid-test-/);
   assert.match(read("scripts/test.mjs"), /hachimia-test-/);
   assert.doesNotMatch(read(".github/workflows/apk.yml"), /cccodroid-test-/);
-  assert.match(read("gateway/gw/run.mjs"), /name: "\(hachimia\)"/);
   // devkit.yml：旧 cccodroid-test / cc.codtest 概念已废弃（注释里写明即可），不再有活的 target
   assert.match(read(".github/workflows/devkit.yml"), /旧 cccodroid-test \/ cc\.codtest 概念已废弃/);
   assert.doesNotMatch(read(".github/workflows/devkit.yml"), /target=cc\.codtest/);

@@ -11,10 +11,8 @@ import android.util.Log;
 
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.shell.NativeBridgeEventsHelper;
-import ha.chi.mia.ui.shell.NativeWorkspaceShell;
 import ha.chi.mia.ui.theme.UiToast;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -42,7 +40,6 @@ final class MainBridgeShareHelper {
     }
 
     private final MainActivity act;
-    private final NativeWorkspaceShell p0Shell;
     private final Handler ui;
     private final Consumer<Runnable> uiPoster;
     private final BooleanSupplier hostAlive;
@@ -57,13 +54,11 @@ final class MainBridgeShareHelper {
 
     MainBridgeShareHelper(
         MainActivity act,
-        NativeWorkspaceShell p0Shell,
         Handler ui,
         Predicate<Intent> fromUs,
         DialogGuard dialogGuard
     ) {
         this.act = act;
-        this.p0Shell = p0Shell;
         this.ui = ui;
         this.uiPoster = ui::post;
         this.hostAlive = () -> act != null && !act.isFinishing() && !act.isDestroyed();
@@ -84,7 +79,6 @@ final class MainBridgeShareHelper {
         ShareUploader shareUploader
     ) {
         this.act = null;
-        this.p0Shell = null;
         this.ui = null;
         this.uiPoster = uiPoster;
         this.hostAlive = hostAlive;
@@ -92,15 +86,6 @@ final class MainBridgeShareHelper {
         this.dialogGuard = (d, b) -> false;
         this.shareSink = shareSink;
         this.shareUploader = shareUploader;
-    }
-
-    void onCreateIntent(Intent i) {
-        if (destroyed || !isActionableIntent(i)) return;
-        if (NativeHostBridge.hasProvedGatewayCredentials()) {
-            ui.post(() -> dispatchIntent(i));
-        } else {
-            pendingIntent = i;
-        }
     }
 
     void onNewIntent(Intent i) {
@@ -289,33 +274,16 @@ final class MainBridgeShareHelper {
 
     private void deliverOpenSession(String sid) {
         NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
-        if (receiver != null) { receiver.openSessionFromNotification(sid); return; }
-        invokeShellMethod("openSessionFromNotification", String.class, sid);
+        if (receiver != null) receiver.openSessionFromNotification(sid);
     }
 
     private void deliverInsertDraft(String text) {
         NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
-        if (receiver != null) { receiver.insertDraftText(text); return; }
-        invokeShellMethod("insertDraftText", String.class, text);
+        if (receiver != null) receiver.insertDraftText(text);
     }
 
     private void deliverAttachItems(List<NativeHostBridge.UploadedGatewayFile> items) {
         NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
-        if (receiver != null) { receiver.attachSharedItems(items); return; }
-        List<String> paths = new ArrayList<>(items.size());
-        for (NativeHostBridge.UploadedGatewayFile it : items) {
-            if (it != null && it.path() != null && !it.path().isEmpty()) paths.add(it.path());
-        }
-        invokeShellMethod("attachSharedPaths", List.class, paths);
-    }
-
-    private void invokeShellMethod(String name, Class<?> paramType, Object arg) {
-        if (p0Shell == null) return;
-        try {
-            Method m = p0Shell.getClass().getMethod(name, paramType);
-            m.invoke(p0Shell, arg);
-        } catch (Exception e) {
-            Log.w("hachimia", "NativeWorkspaceShell." + name + " unavailable", e);
-        }
+        if (receiver != null) receiver.attachSharedItems(items);
     }
 }

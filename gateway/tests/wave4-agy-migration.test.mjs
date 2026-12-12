@@ -21,7 +21,7 @@ const REPO = path.resolve(HERE, "../..");
 const SH = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
 const WORK = fs.mkdtempSync(path.join(process.env.CCAPP_TMP || CFG.workspace, "wave4-mig-"));
 
-const prevPaths = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
+const prevPaths = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader };
 const prevShared = process.env.CCAPP_SHARED;
 
 const { agyCmd, claudeBlocked, stripAgyGlog } = await import("../gw/claude.mjs");
@@ -156,16 +156,7 @@ if (argv[0] === "plugin" && argv[1] === "list") {
       const pl = await (await fetch(`${base}/api/ext/plugins?available=1`)).json();
       assert.deepEqual(pl.installed, []);
 
-      // 2) marketplace add -> 返回清晰中文提示
-      const mp = await (await fetch(`${base}/api/ext/marketplaces/add`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ source: "example/mp" }),
-      })).json();
-      assert.equal(mp.ok, false);
-      assert.match(mp.message, /Antigravity CLI.*插件市场/);
-
-      // 3) mcp add stdio -> 旗标 (--type, -e) 必须在 <name> 之前，且不含 -s user / --transport
+      // 2) mcp add stdio -> 旗标 (--type, -e) 必须在 <name> 之前，且不含 -s user / --transport
       const add = await addMcp({ name: "my_srv", transport: "stdio", target: "node srv.js --port 3", env: ["FOO=bar"] });
       assert.equal(add.ok, true, JSON.stringify(add));
 

@@ -26,7 +26,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.util.concurrent.CountDownLatch;
 
@@ -258,10 +257,6 @@ public class MainActivity extends Activity {
                     // 旧版在首装期间可能已经按「全部模块」下好了一份同版本的更新：装好以后它就是多余的，别在下面被当成更新装上
                     Updater.get(this).dropStagedIfInstalled();
                     Updater.get(this).dropStagedIfOutdated();
-                } else if (ins.firstRunMissed()) {
-                    // 0.4.17 及以前首装 36 的包时 first-run 没跑成（见 Installer.firstRunMissed）：补跑一次
-                    try { ins.repairFirstRun(); Ledger.add(env, "repair", true, Tr.t("补跑了首次安装时没跑成的首次配置"), null); }
-                    catch (Exception e) { Ledger.add(env, "repair", false, Tr.t("补跑首次配置失败：") + e.getMessage(), null); }
                 }
                 if (!env.claudeReady() && !env.claudeOff()) {      // 用户自己卸的不装回，等他在设置里选版本
                     Updater u0 = Updater.get(this);
@@ -584,43 +579,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ── 流式读取校验常量（NativeHostBridge / 测试共用） ──
-    private static long monoMs() {
-        try { return android.os.SystemClock.elapsedRealtime(); }
-        catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
-    }
-    static final long SHARE_MAX = 4L << 30;
-    static void copyIn(InputStream in, OutputStream o, java.io.File dir) throws java.io.IOException {
-        final java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong(monoMs());
-        final java.util.concurrent.atomic.AtomicBoolean stalled = new java.util.concurrent.atomic.AtomicBoolean(), done = new java.util.concurrent.atomic.AtomicBoolean();
-        Thread dog = new Thread(() -> {
-            while (!done.get()) {
-                try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
-                if (!done.get() && monoMs() - last.get() > 60_000) { stalled.set(true); try { in.close(); } catch (Exception ignored) {} return; }
-            }
-        }, "share-in-dog");
-        dog.setDaemon(true);
-        dog.start();
-        try {
-            byte[] buf = new byte[1 << 16];
-            long w = 0, check = 0;
-            for (int r; (r = in.read(buf)) >= 0; ) {
-                if (r == 0) continue;
-                last.set(monoMs());
-                o.write(buf, 0, r);
-                if ((w += r) > SHARE_MAX) throw new java.io.IOException(Tr.t("文件超过 4 GB，没收"));
-                if (w < check) continue;
-                check = w + (64L << 20);
-                if (dir.getUsableSpace() < (512L << 20)) throw new java.io.IOException(Tr.t("存储空间不够了"));
-            }
-            if (stalled.get()) throw new java.io.IOException(Tr.t("对方 60 秒没有传数据，停止接收"));
-        } catch (java.io.IOException e) {
-            if (stalled.get()) throw new java.io.IOException(Tr.t("对方 60 秒没有传数据，停止接收"));
-            throw e;
-        } finally { done.set(true); dog.interrupt(); }
-    }
-    /** 附件大小门限（与界面 05-composer.js 的 BIG_ATT 同值）：超过的不经网页上传 */
-    static final long BIG_ATTACH = 20L << 20;
     static boolean isOwnAuthority(String authority, String host, String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
         String p = pkg.toLowerCase(java.util.Locale.ROOT);
@@ -646,11 +604,8 @@ public class MainActivity extends Activity {
         if (pin == null || pin.optJSONObject("gz") == null) throw new java.io.IOException(Tr.t("APK 里的工具包清单坏了"));
         String file = pin.getJSONObject("gz").getString("file"), base = pin.getString("base");
         String gh = base + file;
-        // 以前共享目录里有 devkit-ha.chi.mia.tar.gz 就自动多一项「用共享目录里的文件」：那里任何有存储权限的应用都能放，
-        // 等于替人摆好一个诱饵（审查 v0513b 低-24）。离线装照样能走「选择本地文件…」，自己挑的文件才装
-        String local = null;
         while (true) {
-            String c = chooseDevkitSource(pin, local);
+            String c = chooseDevkitSource(pin);
             if ("github".equals(c)) {
                 // 模块化工具包（钉子里有 modules.json）：取清单、按钉子核 sha256，让用户勾模块，再按块装
                 org.json.JSONObject pm = pin.optJSONObject("modules");
@@ -668,14 +623,14 @@ public class MainActivity extends Activity {
                 gz.delete();      // 解完就删，腾出 650 MB
                 return;
             }
-            Uri uri = "path".equals(c) ? Uri.fromFile(new File(local)) : pickDevkitBlocking();
+            Uri uri = pickDevkitBlocking();
             if (uri == null) { say(Tr.t("没选文件")); continue; }
             if (installLocal(ins, uri, false)) return;
         }
     }
 
-    /** 在安装页上摆出来源选择，等用户点一个。返回 github / local / path */
-    private String chooseDevkitSource(org.json.JSONObject pin, String local) throws InterruptedException {
+    /** 在安装页上摆出来源选择，等用户点一个。返回 github / local */
+    private String chooseDevkitSource(org.json.JSONObject pin) throws InterruptedException {
         final String[] pick = {null};
         CountDownLatch done = new CountDownLatch(1);
         SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
@@ -700,7 +655,6 @@ public class MainActivity extends Activity {
             String[][] opts = {
                 {"github", Tr.t("从 GitHub 下载"), Tr.t("海外网络一般最快")},
                 {"local", Tr.t("选择本地文件…"), Tr.t("已经下好的 devkit-ha.chi.mia.tar.gz（或 .tar）；装之前核对是不是发布版")},
-                local != null ? new String[]{"path", Tr.t("用共享目录里的文件"), local} : null,
             };
             for (String[] o : opts) {
                 if (o == null) continue;
@@ -1446,7 +1400,7 @@ public class MainActivity extends Activity {
         applyBars(uiDark());
         getWindow().setBackgroundDrawable(null);
         root = null; splash = null; splashMark = null; splashStat = null;
-        bridgeShare = new MainBridgeShareHelper(this, p0Shell, ui, this::fromUs, this::guard);
+        bridgeShare = new MainBridgeShareHelper(this, ui, this::fromUs, this::guard);
         Env.onBoot = myOnBoot = (v) -> {
             NativeHostBridge.notifyGatewayReady();
             ui.post(() -> {
@@ -1581,10 +1535,6 @@ public class MainActivity extends Activity {
             });
         } catch (Throwable ignored) {}
     }
-    static boolean localHost(String h) {
-        if (h == null) return true;          // data: / blob: 之类没有主机，本来就不出网
-        return isLoopbackHost(h) || loopbackV4(h.toLowerCase(java.util.Locale.ROOT)) || isUiHost(h);
-    }
     /** 匹配指定 IPv4（支持 inet_aton 多种写法）或任意全写/缩写 IPv4-mapped IPv6（走 parseIpv6，不触发 DNS） */
     private static boolean isMappedOrIpv4(String h, long targetIp) {
         if (h == null) return false;
@@ -1615,9 +1565,6 @@ public class MainActivity extends Activity {
     static boolean isUiHostDot2(String h) {
         return isMappedOrIpv4(h, 0x7f000002L);
     }
-    static android.webkit.WebResourceResponse unavailable() {
-        return new android.webkit.WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", null, new java.io.ByteArrayInputStream(new byte[0]));
-    }
     static android.webkit.WebResourceResponse blocked() {
         return new android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, new java.io.ByteArrayInputStream(new byte[0]));
     }
@@ -1641,16 +1588,6 @@ public class MainActivity extends Activity {
         long last = v[p.length - 1];
         if (last >= (1L << (8 * (5 - p.length)))) return -1;
         return ip | last;
-    }
-
-    /** 就是本应用的网关界面（http、Env.HOST、本端口、不带用户名）：按网址解析判断，不按前缀——
-     *  前缀判断放得过 http://127.0.0.1:8791@evil.com/ 和 :87910（审查 10-29 中3） */
-    static boolean isOwnGateway(String url) {
-        if (url == null) return false;
-        try {
-            Uri u = Uri.parse(url.trim());
-            return "http".equalsIgnoreCase(u.getScheme()) && Env.host().equals(u.getHost()) && u.getPort() == Env.port() && u.getUserInfo() == null;
-        } catch (Exception e) { return false; }
     }
 
     /** 解析 IPv6 字面量（可带方括号）为 8 组 16-bit 整数，不触发 DNS；非法格式返回 null */
@@ -1812,7 +1749,6 @@ public class MainActivity extends Activity {
             return NativeHostBridge.pickFilesIntent(multi);
         }
     }
-
     /** 本应用自己的 content URI、或指向应用私有目录的 file URI：系统选择器回来的结果里出现这两种一律不认
      *  （0.6.10 审计 199-1-02）。恶意 ACTION_GET_CONTENT 应用可以塞回 content://ha.chi.mia.docs/workspace/…，
      *  界面会以本应用身份把工作区里任意文件读出来交给页面（再随对话送去模型）。正常应用给的云盘 / 共享存储 URI 不受影响。 */

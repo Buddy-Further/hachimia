@@ -52,19 +52,6 @@ const dataAlias = (p) => {
 };
 const neverPaths = () => NEVER().flatMap((x) => dataAlias(realOf(x) || x));
 /** 删之前最后一道：真实位置在允许的目录里（不能是目录本身）、不在永不碰名单里 */
-export function rmChecked(p, roots) {
-  const r = realOf(p);
-  if (!r) return { ok: false, why: "gone" };
-  const rs = roots.map(realDir).filter(Boolean);
-  if (!rs.some((root) => r !== root && under(r, root))) return { ok: false, why: "outside" };
-  const nv = neverPaths();
-  if (nv.some((x) => under(r, x) || under(x, r)) || NEVER_NAME.test(path.basename(r))) return { ok: false, why: "protected" };
-  try { fs.rmSync(r, { recursive: true, force: true }); return { ok: true }; }
-  catch (e) {
-    // 解开的包里有只读目录：先改成可写再删一次
-    try { chmodTree(r); fs.rmSync(r, { recursive: true, force: true }); return { ok: true }; } catch { return { ok: false, why: e.code || e.message }; }
-  }
-}
 async function chmodTreeAsync(d) {
   let st; try { st = await fs.promises.lstat(d); } catch { return; }
   if (!st.isDirectory()) return;
@@ -81,14 +68,9 @@ export async function rmCheckedAsync(p, roots) {
   if (nv.some((x) => under(r, x) || under(x, r)) || NEVER_NAME.test(path.basename(r))) return { ok: false, why: "protected" };
   try { await fs.promises.rm(r, { recursive: true, force: true }); return { ok: true }; }
   catch (e) {
+    // 解开的包里有只读目录：先改成可写再删一次
     try { await chmodTreeAsync(r); await fs.promises.rm(r, { recursive: true, force: true }); return { ok: true }; } catch { return { ok: false, why: e.code || e.message }; }
   }
-}
-function chmodTree(d) {
-  let st; try { st = fs.lstatSync(d); } catch { return; }
-  if (!st.isDirectory()) return;
-  try { fs.chmodSync(d, 0o700); } catch {}
-  for (const n of fs.readdirSync(d)) chmodTree(path.join(d, n));
 }
 
 // ── 谁在用：本应用 uid 的进程开着的文件、所在目录（/proc 只看得见自己 uid 的） ──

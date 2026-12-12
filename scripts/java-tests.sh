@@ -143,7 +143,6 @@ EOF
     ha.chi.mia.ui.drawer.DrawerAccountPopoverParityGeometryTest \
     ha.chi.mia.ui.files.WorkspaceFileTreeTest \
     ha.chi.mia.ui.net.WorkspaceFileClientTest \
-    ha.chi.mia.ui.net.NativeProviderSettingsClientTest \
     ha.chi.mia.ui.net.SettingsClientsWave4Test \
     ha.chi.mia.ui.net.WorkspaceViewerClientWave6Test \
     ha.chi.mia.ui.shell.NativeSettingsTest \
